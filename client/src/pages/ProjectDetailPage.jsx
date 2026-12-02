@@ -150,6 +150,8 @@ export default function ProjectDetailPage() {
               </div>
             </div>
 
+            {/* Workspace is part of the existing project, available to its team. */}
+            {(isOwner || isMember) && <Link to={`/projects/${id}/workspace`} className="btn btn-primary">Open workspace</Link>}
             {/* Action */}
             <div>
               {isOwner ? (
@@ -188,6 +190,14 @@ export default function ProjectDetailPage() {
               </p>
             </div>
 
+            {project.publishedAt && project.showcase && <div className="card">
+              <span className="badge badge-success">Published project</span>
+              <h3 style={{ marginTop:16 }}>Project showcase</h3>
+              {['description','problem','objectives','achievements'].filter(key => project.showcase[key]).map(key => <section key={key} style={{ marginTop:18 }}><h4 style={{ textTransform:'capitalize' }}>{key}</h4><p style={{ whiteSpace:'pre-wrap' }}>{project.showcase[key]}</p></section>)}
+              <div style={{ display:'flex',gap:12,flexWrap:'wrap',marginTop:18 }}>{project.showcase.screenshots?.map(url => <img key={url} src={url} alt="Project screenshot" style={{ width:'min(100%,320px)',borderRadius:10 }}/>)}</div>
+              <div style={{ display:'flex',gap:16,flexWrap:'wrap',marginTop:18 }}>{project.showcase.liveUrl && <a href={project.showcase.liveUrl} target="_blank" rel="noreferrer">Open live project</a>}{project.showcase.video && <a href={project.showcase.video} target="_blank" rel="noreferrer">Watch demo video</a>}{project.showcase.report && <a href={`${import.meta.env.VITE_API_URL?.replace(/\/api\/?$/, '') || ''}/api/projects/${id}/showcase/${project.showcase.report}`}>Download final report</a>}{project.showcase.presentation && <a href={`${import.meta.env.VITE_API_URL?.replace(/\/api\/?$/, '') || ''}/api/projects/${id}/showcase/${project.showcase.presentation}`}>Download presentation</a>}</div>
+              <h4 style={{ marginTop:20 }}>Team credits</h4><p>{project.showcase.credits?.map(member => `${member.name} (${member.role})`).join(', ')}</p>
+            </div>}
             {/* Required Skills */}
             <div className="card">
               <h3 style={{ fontSize: '1.2rem', marginBottom: 14 }}>Required Tech Stack & Skills</h3>

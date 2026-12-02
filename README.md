@@ -242,3 +242,8 @@ For local development, copy `server/.env.example` to `server/.env`; never commit
 
 Future updates: push changes to the connected GitHub repository; Render and Vercel can build and deploy them automatically after their projects are connected. The repository is available at https://github.com/Prajwalpatil3007/LinkUp.
 
+
+
+## Project Workspace upgrade
+
+The existing Projects section now includes project workspaces. See [WORKSPACE_SETUP.md](WORKSPACE_SETUP.md) for architecture, setup, permissions, integration credentials, deployment instructions and verification limits. Run `npm test` and `npm run build` from the repository root.

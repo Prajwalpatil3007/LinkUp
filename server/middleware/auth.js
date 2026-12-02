@@ -31,3 +31,5 @@ export const protect = async (req, res, next) => {
     return res.status(401).json({ success: false, message: 'Invalid or expired token.' });
   }
 };
+
+export const optionalAuth = (req,res,next) => req.headers.authorization ? protect(req,res,next) : next();

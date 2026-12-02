@@ -28,7 +28,7 @@ class LocalStore {
       resources: [],
       reports: []
     };
-    this.init();
+    if (process.env.NODE_ENV !== 'production' && process.env.NODE_ENV !== 'test') this.init();
   }
 
   init() {
@@ -50,6 +50,7 @@ class LocalStore {
   }
 
   save() {
+    if (process.env.NODE_ENV === 'test') return;
     try {
       fs.writeFileSync(DATA_FILE, JSON.stringify(this.data, null, 2), 'utf-8');
     } catch (err) {
@@ -82,6 +83,7 @@ export const connectDB = async () => {
     await mongoose.connect(uri, {
       serverSelectionTimeoutMS: 2000
     });
+    await Promise.all(Object.values(mongoose.models).map(model => model.init()));
     isUsingMongo = true;
     console.log('[MongoDB] Connected successfully to MongoDB instance.');
   } catch (err) {

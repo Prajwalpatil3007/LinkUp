@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { projectAPI } from '../services/api';
 import { APPROVED_CATEGORIES } from '../utils/constants';
 import CategoryBadge from '../components/CategoryBadge';
@@ -20,6 +20,7 @@ import {
 
 export default function ProjectsPage() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const { addToast } = useToast();
 
   const [projects, setProjects] = useState([]);
@@ -83,6 +84,7 @@ export default function ProjectsPage() {
 
       if (res.data.success) {
         addToast('Collaborative project created successfully!', 'success');
+        navigate(`/projects/${res.data.project._id}/workspace`);
         setShowCreateModal(false);
         setFormData({
           title: '',

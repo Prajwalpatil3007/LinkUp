@@ -1,3 +1,5 @@
+import { publicUser } from '../utils/publicUser.js';
+import { publicRoles } from '../middleware/authInput.js';
 import { User } from '../models/User.js';
 import { Profile } from '../models/Profile.js';
 
@@ -76,7 +78,7 @@ export const getUsers = async (req, res) => {
         });
 
         // Exclude current user from suggested list
-        users = users.filter(u => u._id !== targetUserId && u.id !== targetUserId);
+        users = users.filter(u => String(u._id) !== String(targetUserId));
 
         // Sort descending by match score, then name
         users.sort((a, b) => (b.matchScore || 0) - (a.matchScore || 0));
@@ -85,8 +87,7 @@ export const getUsers = async (req, res) => {
 
     // Sanitize passwords
     const sanitized = users.map(u => {
-      const obj = { ...u };
-      delete obj.password;
+      const obj = publicUser(u);
       return obj;
     });
 
@@ -105,8 +106,7 @@ export const getUserById = async (req, res) => {
 
     const profile = await Profile.findOne({ user: user._id });
 
-    const userObj = { ...user };
-    delete userObj.password;
+    const userObj = publicUser(user);
 
     res.status(200).json({ success: true, user: userObj, profile: profile || null });
   } catch (err) {
@@ -117,6 +117,9 @@ export const getUserById = async (req, res) => {
 export const updateMe = async (req, res) => {
   try {
     const { name, bio, location, skills, interests, avatar, roles } = req.body;
+    if (roles !== undefined && !publicRoles(roles)) {
+      return res.status(400).json({ success: false, message: 'Choose valid public account roles.' });
+    }
     const updateData = {};
     if (name) updateData.name = name;
     if (bio !== undefined) updateData.bio = bio;
@@ -127,8 +130,7 @@ export const updateMe = async (req, res) => {
     if (roles && Array.isArray(roles) && roles.length > 0) updateData.roles = roles;
 
     const updatedUser = await User.findByIdAndUpdate(req.user._id, updateData, { new: true });
-    const userObj = { ...updatedUser };
-    delete userObj.password;
+    const userObj = publicUser(updatedUser);
 
     res.status(200).json({ success: true, message: 'Profile details updated.', user: userObj });
   } catch (err) {

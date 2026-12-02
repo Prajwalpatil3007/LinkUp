@@ -1,4 +1,7 @@
+import { publicUser } from '../utils/publicUser.js';
+import { randomBytes, createHash } from 'node:crypto';
 import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
 import { User, hashPassword, matchPassword } from '../models/User.js';
 import { Profile } from '../models/Profile.js';
 
@@ -22,6 +25,8 @@ export const register = async (req, res) => {
       return res.status(400).json({ success: false, message: 'An account with this email address already exists.' });
     }
 
+    const userId = new mongoose.Types.ObjectId().toString();
+    const token = signToken(userId);
     const hashedPassword = await hashPassword(password);
     const assignedRoles = Array.isArray(roles)
       ? roles.filter((role) => role !== 'Administrator')
@@ -29,10 +34,10 @@ export const register = async (req, res) => {
     if (!assignedRoles.length) assignedRoles.push('Student');
 
     // Generate avatar url with initials
-    const initials = name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase();
     const avatar = `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=176B87&color=ffffff&bold=true`;
 
     const user = await User.create({
+      _id: userId,
       name,
       email: email.toLowerCase(),
       password: hashedPassword,
@@ -45,23 +50,26 @@ export const register = async (req, res) => {
     });
 
     // Create user's profile
-    await Profile.create({
-      user: user._id,
-      headline: `${assignedRoles[0]} enthusiastic about collaboration`,
-      education: [],
-      experience: [],
-      expertise: user.skills || [],
-      availability: 'Flexible',
-      projectExperience: '',
-      joinedCommunities: [],
-      participationHistory: [],
-      socialLinks: { github: '', linkedin: '', website: '' }
-    });
+    try {
+      await Profile.create({
+        user: user._id,
+        headline: `${assignedRoles[0]} enthusiastic about collaboration`,
+        education: [],
+        experience: [],
+        expertise: user.skills || [],
+        availability: 'Flexible',
+        projectExperience: '',
+        joinedCommunities: [],
+        participationHistory: [],
+        socialLinks: { github: '', linkedin: '', website: '' }
+      });
 
-    const token = signToken(user._id);
+    } catch (error) {
+      await User.findByIdAndDelete(user._id);
+      throw error;
+    }
 
-    const userObj = typeof user.toObject === 'function' ? user.toObject() : { ...user };
-    delete userObj.password;
+    const userObj = publicUser(user);
 
     res.status(201).json({
       success: true,
@@ -71,7 +79,8 @@ export const register = async (req, res) => {
     });
   } catch (err) {
     console.error('Registration error:', err);
-    res.status(500).json({ success: false, message: 'Registration failed: ' + err.message });
+    const status = err.code === 11000 ? 409 : err.name === 'ValidationError' ? 400 : 500;
+    res.status(status).json({ success: false, message: status === 409 ? 'An account with this email address already exists.' : 'Registration failed. Please check your details or try again later.' });
   }
 };
 
@@ -99,8 +108,7 @@ export const login = async (req, res) => {
 
     const token = signToken(user._id);
 
-    const userObj = typeof user.toObject === 'function' ? user.toObject() : { ...user };
-    delete userObj.password;
+    const userObj = publicUser(user);
 
     res.status(200).json({
       success: true,
@@ -120,8 +128,7 @@ export const getMe = async (req, res) => {
     if (!user) {
       return res.status(404).json({ success: false, message: 'User not found.' });
     }
-    const userObj = typeof user.toObject === 'function' ? user.toObject() : { ...user };
-    delete userObj.password;
+    const userObj = publicUser(user);
 
     const profile = await Profile.findOne({ user: req.user._id });
 
@@ -144,16 +151,19 @@ export const logout = (req, res) => {
 
 export const forgotPassword = async (req, res) => {
   try {
+    if (process.env.NODE_ENV === 'production') {
+      return res.status(503).json({ success: false, message: 'Password recovery is unavailable until an email delivery service is configured. Contact support.' });
+    }
     const { email } = req.body;
     const user = await User.findOne({ email: email?.toLowerCase() });
     if (!user) {
       return res.status(404).json({ success: false, message: 'No account found with this email address.' });
     }
 
-    // In a live system with mailer, this would email a token. We return a friendly mock token for seamless verification.
-    const resetToken = 'RESET-' + Math.random().toString(36).substring(2, 10).toUpperCase();
+    // Development-only reset code. Production requires a private email delivery flow.
+    const resetToken = randomBytes(32).toString('hex');
     await User.findByIdAndUpdate(user._id, {
-      resetPasswordToken: resetToken,
+      resetPasswordToken: createHash('sha256').update(resetToken).digest('hex'),
       resetPasswordExpires: new Date(Date.now() + 3600000)
     });
 
@@ -176,7 +186,9 @@ export const resetPassword = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid email address.' });
     }
 
-    if (user.resetPasswordToken && user.resetPasswordToken !== resetToken) {
+    if (typeof resetToken !== 'string' || !resetToken || !user.resetPasswordToken ||
+        !user.resetPasswordExpires || new Date(user.resetPasswordExpires).getTime() <= Date.now() ||
+        user.resetPasswordToken !== createHash('sha256').update(resetToken).digest('hex')) {
       return res.status(400).json({ success: false, message: 'Invalid or expired reset token.' });
     }
 
@@ -195,4 +207,3 @@ export const resetPassword = async (req, res) => {
     res.status(500).json({ success: false, message: err.message });
   }
 };
-
