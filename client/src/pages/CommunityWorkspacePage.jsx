@@ -122,22 +122,30 @@ export default function CommunityWorkspacePage() {
   useEffect(() => { setMobileMenu(false); }, [module]);
   useEffect(() => {
     if (!isMember || module !== 'chat') return undefined;
-    const apiUrl = new URL(apiClient.defaults.baseURL, window.location.origin);
-    const socket = io(import.meta.env.VITE_REALTIME_URL || apiUrl.origin, { path: '/api/workspace-socket', auth: { token: localStorage.getItem('linkup_token') }, transports: ['polling'] });
-    socket.on('connect', () => socket.emit('community:join', id, result => setChatLive(!!result?.success)));
-    socket.on('community:message', message => {
-      if (message.channel === chatChannel) setItems(current => current.some(item => item._id === message._id) ? current : [...current, message]);
-    });
-    socket.on('community:typing', event => {
-      if (event.channel !== chatChannel) return;
-      setTypingNames(current => [...new Set([...current, event.name])]);
-      window.setTimeout(() => setTypingNames(current => current.filter(name => name !== event.name)), 2500);
-    });
-    socket.on('disconnect', () => setChatLive(false));
-    socket.on('connect_error', () => setChatLive(false));
-    setChatSocket(socket);
+    let socket;
+    try {
+      const apiUrl = new URL(apiClient.defaults.baseURL, window.location.origin);
+      socket = io(import.meta.env.VITE_REALTIME_URL || apiUrl.origin, { path: '/api/workspace-socket', auth: { token: localStorage.getItem('linkup_token') }, transports: ['polling'] });
+      if (!socket || typeof socket.on !== 'function') throw new Error('Realtime chat is unavailable.');
+      socket.on('connect', () => socket.emit('community:join', id, result => setChatLive(!!result?.success)));
+      socket.on('community:message', message => {
+        if (message.channel === chatChannel) setItems(current => current.some(item => item._id === message._id) ? current : [...current, message]);
+      });
+      socket.on('community:typing', event => {
+        if (event.channel !== chatChannel) return;
+        setTypingNames(current => [...new Set([...current, event.name])]);
+        window.setTimeout(() => setTypingNames(current => current.filter(name => name !== event.name)), 2500);
+      });
+      socket.on('disconnect', () => setChatLive(false));
+      socket.on('connect_error', () => setChatLive(false));
+      setChatSocket(socket);
+    } catch (error) {
+      setChatLive(false);
+      addToast(error.message || 'Community chat is temporarily unavailable.', 'error');
+      return undefined;
+    }
     return () => { socket.disconnect(); setChatSocket(null); setChatLive(false); };
-  }, [id, isMember, module, chatChannel]);
+  }, [id, isMember, module, chatChannel, addToast]);
 
   const postComposer = async event => {
     event.preventDefault();
@@ -324,7 +332,7 @@ function DiscussionPanel({ posts = [], items = [], user, isManager, onLegacyLike
 
 function ChatPanel({ items, text, setText, channel, setChannel, send, live, typing, typingNames, onReact }) {
   const endRef = React.useRef(null);
-  useEffect(() => endRef.current?.scrollIntoView({ behavior: 'smooth' }), [items]);
+  useEffect(() => { if (typeof endRef.current?.scrollIntoView === 'function') endRef.current.scrollIntoView({ behavior: 'smooth' }); }, [items]);
   return <section className="card cw-chat"><header><div><strong>#{channel}</strong><small>{live ? 'Live connection' : 'Reconnecting…'} · {items.length} messages</small></div><span className={live ? 'cw-live' : 'cw-live offline'}><i/>{live ? 'LIVE' : 'OFFLINE'}</span></header><div className="cw-chat-log">{items.map(item => <div className="cw-chat-line" key={item._id}><Avatar person={item.createdBy}/><div><strong>{personName(item.createdBy)} <small>{timeLabel(item.createdAt)}</small></strong><p>{item.content}</p><button className="cw-chat-reaction" onClick={() => onReact(item)}>👍 {item.reactions?.length || ''}</button></div></div>)}{typingNames?.length > 0 && <small className="cw-typing">{typingNames.join(', ')} typing…</small>}{!items.length && <EmptyState text="Say hello and start the community chat."/>}<div ref={endRef}/></div><form onSubmit={send}><input value={text} onChange={event => { setText(event.target.value); typing(); }} maxLength={4000} placeholder="Message the community… Use @name to mention someone"/><button className="btn btn-primary" disabled={!live || !text.trim()}><Send size={16}/> Send</button></form></section>;
 }
 
