@@ -2,14 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  S3Client,
-  PutObjectCommand,
-  GetObjectCommand,
-  DeleteObjectCommand,
-} from '@aws-sdk/client-s3';
 import { fail } from './access.js';
+
 const root = fileURLToPath(new URL('../data/workspace-uploads/', import.meta.url));
+const defaultBucket = 'linkup-project-files';
 const types = {
   pdf: 'application/pdf',
   png: 'image/png',
@@ -43,19 +39,85 @@ const types = {
   sql: 'text/plain',
   ipynb: 'text/plain',
 };
+
+const configured = () =>
+  [process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY].every((value) =>
+    value?.trim(),
+  );
+
 export function storageStatus() {
-  return process.env.S3_BUCKET && process.env.AWS_REGION
+  return configured()
     ? 'cloud'
     : process.env.NODE_ENV === 'production'
       ? 'unconfigured'
       : 'local-development';
 }
-function client() {
-  return new S3Client({
-    region: process.env.AWS_REGION,
-    ...(process.env.S3_ENDPOINT ? { endpoint: process.env.S3_ENDPOINT, forcePathStyle: true } : {}),
-  });
+
+function config() {
+  if (!configured())
+    throw fail(
+      503,
+      'Supabase Storage is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY on the backend.',
+    );
+  const url = process.env.SUPABASE_URL.trim().replace(/\/+$/, '');
+  try {
+    if (!['https:', 'http:'].includes(new URL(url).protocol)) throw new Error('invalid protocol');
+  } catch {
+    throw fail(503, 'SUPABASE_URL must be a valid Supabase project URL.');
+  }
+  return {
+    url,
+    key: process.env.SUPABASE_SERVICE_ROLE_KEY.trim(),
+    bucket: (process.env.SUPABASE_STORAGE_BUCKET || defaultBucket).trim(),
+  };
 }
+
+function encodedPath(key) {
+  return key.split('/').map(encodeURIComponent).join('/');
+}
+
+async function storageRequest(pathname, options = {}) {
+  const { url, key } = config();
+  let response;
+  try {
+    response = await fetch(`${url}/storage/v1/${pathname}`, {
+      ...options,
+      headers: {
+        apikey: key,
+        Authorization: `Bearer ${key}`,
+        ...(options.body && !Buffer.isBuffer(options.body)
+          ? { 'Content-Type': 'application/json' }
+          : {}),
+        ...options.headers,
+      },
+    });
+  } catch {
+    throw fail(
+      502,
+      'Could not connect to Supabase Storage. Check the project URL and backend network access.',
+    );
+  }
+  if (!response.ok) {
+    let detail = '';
+    try {
+      const body = await response.json();
+      detail = body.message || body.error || body.msg || '';
+    } catch {
+      // Keep provider responses that are not JSON from leaking into the UI.
+    }
+    throw fail(
+      response.status >= 500 ? 502 : response.status,
+      `Supabase Storage request failed (${response.status})${detail ? `: ${detail}` : '.'}`,
+    );
+  }
+  return response;
+}
+
+function objectPath(key) {
+  const { bucket } = config();
+  return `object/${encodeURIComponent(bucket)}/${encodedPath(key)}`;
+}
+
 export function validateUpload(file) {
   if (!file || file.size === 0 || file.size > 20 * 1024 * 1024)
     throw fail(400, 'Choose a file between 1 byte and 20 MB.');
@@ -82,45 +144,73 @@ export function validateUpload(file) {
   if (!valid) throw fail(400, 'The file contents do not match its extension.');
   return mime;
 }
+
 export async function putFile(projectId, file) {
   const mime = validateUpload(file);
   const key = `${projectId}/${randomUUID()}`;
-  if (storageStatus() === 'unconfigured')
-    throw fail(
-      503,
-      'Cloud storage is not configured. Set S3_BUCKET, AWS_REGION and server-side AWS credentials.',
-    );
+  if (storageStatus() === 'unconfigured') config();
   if (storageStatus() === 'cloud') {
-    await client().send(
-      new PutObjectCommand({
-        Bucket: process.env.S3_BUCKET,
-        Key: key,
-        Body: file.buffer,
-        ContentType: mime,
-        ServerSideEncryption: 'AES256',
-      }),
-    );
+    await storageRequest(objectPath(key), {
+      method: 'POST',
+      headers: { 'Content-Type': mime, 'x-upsert': 'false' },
+      body: file.buffer,
+    });
   } else {
     await fs.mkdir(path.join(root, projectId), { recursive: true });
     await fs.writeFile(path.join(root, key), file.buffer);
   }
   return { key, size: file.size, mime };
 }
+
 function safeKey(key) {
   if (!/^[a-f\d]{24}\/[a-f\d-]{36}$/i.test(key)) throw fail(400, 'Invalid storage key.');
   return key;
 }
+
 export async function readFile(key) {
   safeKey(key);
-  if (storageStatus() === 'cloud')
-    return (await client().send(new GetObjectCommand({ Bucket: process.env.S3_BUCKET, Key: key })))
-      .Body;
-  if (storageStatus() === 'unconfigured') throw fail(503, 'Cloud storage is not configured.');
+  if (storageStatus() === 'unconfigured') config();
+  if (storageStatus() === 'cloud') {
+    const response = await storageRequest(objectPath(key));
+    return Buffer.from(await response.arrayBuffer());
+  }
   return fs.readFile(path.join(root, key));
 }
+
+export async function signedFileUrl(key, { name, inline = false } = {}) {
+  safeKey(key);
+  if (storageStatus() === 'unconfigured') config();
+  if (storageStatus() !== 'cloud') return null;
+  const { url } = config();
+  const response = await storageRequest(
+    `object/sign/${encodeURIComponent(config().bucket)}/${encodedPath(key)}`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ expiresIn: 300 }),
+    },
+  );
+  const result = await response.json();
+  const signedPath = result.signedURL || result.signedUrl;
+  if (typeof signedPath !== 'string')
+    throw fail(502, 'Supabase Storage did not return a signed file URL.');
+  const signedUrl = /^https?:\/\//i.test(signedPath)
+    ? new URL(signedPath)
+    : new URL(`/storage/v1${signedPath.startsWith('/') ? signedPath : `/${signedPath}`}`, `${url}/`);
+  if (!inline && name) signedUrl.searchParams.set('download', String(name).replace(/[\r\n]/g, '_'));
+  return signedUrl.toString();
+}
+
 export async function removeFile(key) {
   safeKey(key);
-  if (storageStatus() === 'cloud')
-    await client().send(new DeleteObjectCommand({ Bucket: process.env.S3_BUCKET, Key: key }));
-  else if (storageStatus() !== 'unconfigured') await fs.rm(path.join(root, key), { force: true });
+  if (storageStatus() === 'unconfigured') config();
+  if (storageStatus() === 'cloud') {
+    const { bucket } = config();
+    await storageRequest(`object/${encodeURIComponent(bucket)}`, {
+      method: 'DELETE',
+      body: JSON.stringify({ prefixes: [key] }),
+    });
+  } else {
+    await fs.rm(path.join(root, key), { force: true });
+  }
 }
+
