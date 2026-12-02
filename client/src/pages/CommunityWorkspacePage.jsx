@@ -62,8 +62,9 @@ export default function CommunityWorkspacePage() {
   const [assistantLoading, setAssistantLoading] = useState(false);
   const [settingsForm, setSettingsForm] = useState({ name: '', description: '', isPrivate: false, rules: '' });
   const section = sections.find(entry => entry[0] === module) || sections[0];
-  const currentMember = useMemo(() => members.find(member => String(member.user?._id || member.user) === String(user?._id)), [members, user]);
-  const isCommunityOwner = String(community?.creator?._id || community?.creator || '') === String(user?._id || '');
+  const currentUserId = String(user?._id || user?.id || '');
+  const currentMember = useMemo(() => members.find(member => String(member.user?._id || member.user?.id || member.user || '') === currentUserId), [members, currentUserId]);
+  const isCommunityOwner = String(community?.creator?._id || community?.creator?.id || community?.creator || '') === currentUserId;
   const canModerate = ['Admin', 'Moderator'].includes(currentMember?.role) || isCommunityOwner || user?.roles?.includes('Administrator');
   const isAdmin = currentMember?.role === 'Admin' || isCommunityOwner || user?.roles?.includes('Administrator');
   const base = `/communities/${id}`;
@@ -74,8 +75,10 @@ export default function CommunityWorkspacePage() {
       const communityResult = await communityAPI.getById(id);
       const c = communityResult.data.community;
       setCommunity(c);
-      const currentMembership = (communityResult.data.members || []).find(member => String(member.user?._id || member.user || '') === String(user?._id || '') && (!member.status || member.status === 'active'));
-      const hasWorkspaceAccess = !!communityResult.data.isMember || !!currentMembership || String(c.creator?._id || c.creator || '') === String(user?._id || '') || user?.roles?.includes('Administrator');
+      const identity = String(user?._id || user?.id || '');
+      const currentMembership = (communityResult.data.members || []).find(member => String(member.user?._id || member.user?.id || member.user || '') === identity && (!member.status || member.status === 'active'));
+      const creatorId = String(c.creator?._id || c.creator?.id || c.creator || '');
+      const hasWorkspaceAccess = !!communityResult.data.isMember || !!currentMembership || creatorId === identity || user?.roles?.includes('Administrator');
       setIsMember(hasWorkspaceAccess);
       setIsInvited(!!communityResult.data.isInvited);
       setSettingsForm({ name: c.name, description: c.description, isPrivate: !!c.isPrivate, rules: (c.rules || []).join('\n') });
