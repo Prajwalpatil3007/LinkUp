@@ -6,7 +6,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://linkup-api.onrender.com/api/:path*"
+      "destination": "https://linkup-api-rfj8.onrender.com/api/:path*"
     },
     {
       "source": "/(.*)",
