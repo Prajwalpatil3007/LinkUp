@@ -102,8 +102,8 @@ export function Files({ data, user, api, act, write, manage }) {
       {data.integrations.storage !== 'cloud' && (
         <div className="ws-notice">
           {data.integrations.storage === 'unconfigured'
-            ? 'Cloud storage needs configuration before uploads can be accepted.'
-            : 'Development storage is active. Configure a private S3 bucket before deploying to production.'}{' '}
+            ? 'Supabase Storage needs configuration before uploads can be accepted.'
+            : 'Development storage is active. Configure a private Supabase Storage bucket before deploying to production.'}{' '}
           Maximum file size: 20 MB.
         </div>
       )}
