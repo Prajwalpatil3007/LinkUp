@@ -74,7 +74,8 @@ export default function CommunityWorkspacePage() {
       const communityResult = await communityAPI.getById(id);
       const c = communityResult.data.community;
       setCommunity(c);
-      const hasWorkspaceAccess = !!communityResult.data.isMember || String(c.creator?._id || c.creator || '') === String(user?._id || '') || user?.roles?.includes('Administrator');
+      const currentMembership = (communityResult.data.members || []).find(member => String(member.user?._id || member.user || '') === String(user?._id || '') && (!member.status || member.status === 'active'));
+      const hasWorkspaceAccess = !!communityResult.data.isMember || !!currentMembership || String(c.creator?._id || c.creator || '') === String(user?._id || '') || user?.roles?.includes('Administrator');
       setIsMember(hasWorkspaceAccess);
       setIsInvited(!!communityResult.data.isInvited);
       setSettingsForm({ name: c.name, description: c.description, isPrivate: !!c.isPrivate, rules: (c.rules || []).join('\n') });
