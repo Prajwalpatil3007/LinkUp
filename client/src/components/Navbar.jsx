@@ -308,7 +308,7 @@ export default function Navbar() {
                     style={{ width: 28, height: 28, borderRadius: '50%', objectFit: 'cover' }}
                   />
                   <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--color-navy)', maxWidth: 90, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {user.name.split(' ')[0]}
+                    {user.name?.trim().split(/\s+/)[0] || 'Member'}
                   </span>
                 </button>
 
@@ -537,3 +537,4 @@ export default function Navbar() {
     </header>
   );
 }
+
