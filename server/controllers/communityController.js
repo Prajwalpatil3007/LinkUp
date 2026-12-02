@@ -51,7 +51,9 @@ export const getCommunityById = async (req, res) => {
     let isMember = false;
     let isInvited = false;
     if (req.user) {
-      isMember = visibleMembers.some(m => (m.user?._id || m.user)?.toString() === req.user._id.toString());
+      const isCreator = String(community.creator?._id || community.creator) === String(req.user._id);
+      const isGlobalAdministrator = req.user.roles?.includes('Administrator');
+      isMember = isCreator || isGlobalAdministrator || visibleMembers.some(m => (m.user?._id || m.user)?.toString() === req.user._id.toString());
       const invitation = await CommunityMember.findOne({ community: community._id, user: req.user._id });
       isInvited = invitation?.status === 'invited';
     }

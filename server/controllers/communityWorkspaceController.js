@@ -23,9 +23,11 @@ export async function loadCommunityWorkspace(req, res, next) {
     if (!community) return fail(res, 404, 'Community not found.');
     const candidate = await CommunityMember.findOne({ community: community._id, user: req.user._id });
     const member = candidate && (!candidate.status || candidate.status === 'active') ? candidate : null;
-    if (!member && !req.user.roles?.includes('Administrator')) return fail(res, 403, candidate?.status === 'pending' ? 'Your join request is awaiting approval.' : 'Join this community to access its workspace.');
+    const isCommunityOwner = idOf(community.creator) === idOf(req.user._id);
+    const isGlobalAdministrator = req.user.roles?.includes('Administrator');
+    if (!member && !isCommunityOwner && !isGlobalAdministrator) return fail(res, 403, candidate?.status === 'pending' ? 'Your join request is awaiting approval.' : 'Join this community to access its workspace.');
     req.community = community;
-    req.communityMember = member;
+    req.communityMember = member || (isCommunityOwner ? { role: 'Admin' } : null);
     next();
   } catch (error) { next(error); }
 }

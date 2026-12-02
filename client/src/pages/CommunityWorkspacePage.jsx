@@ -63,8 +63,9 @@ export default function CommunityWorkspacePage() {
   const [settingsForm, setSettingsForm] = useState({ name: '', description: '', isPrivate: false, rules: '' });
   const section = sections.find(entry => entry[0] === module) || sections[0];
   const currentMember = useMemo(() => members.find(member => String(member.user?._id || member.user) === String(user?._id)), [members, user]);
-  const canModerate = ['Admin', 'Moderator'].includes(currentMember?.role) || user?.roles?.includes('Administrator');
-  const isAdmin = currentMember?.role === 'Admin' || user?.roles?.includes('Administrator');
+  const isCommunityOwner = String(community?.creator?._id || community?.creator || '') === String(user?._id || '');
+  const canModerate = ['Admin', 'Moderator'].includes(currentMember?.role) || isCommunityOwner || user?.roles?.includes('Administrator');
+  const isAdmin = currentMember?.role === 'Admin' || isCommunityOwner || user?.roles?.includes('Administrator');
   const base = `/communities/${id}`;
 
   const refresh = useCallback(async () => {
@@ -73,10 +74,11 @@ export default function CommunityWorkspacePage() {
       const communityResult = await communityAPI.getById(id);
       const c = communityResult.data.community;
       setCommunity(c);
-      setIsMember(!!communityResult.data.isMember);
+      const hasWorkspaceAccess = !!communityResult.data.isMember || String(c.creator?._id || c.creator || '') === String(user?._id || '') || user?.roles?.includes('Administrator');
+      setIsMember(hasWorkspaceAccess);
       setIsInvited(!!communityResult.data.isInvited);
       setSettingsForm({ name: c.name, description: c.description, isPrivate: !!c.isPrivate, rules: (c.rules || []).join('\n') });
-      if (!communityResult.data.isMember) {
+      if (!hasWorkspaceAccess) {
         setMembers(communityResult.data.members || []);
         setLoading(false);
         return;
@@ -110,7 +112,7 @@ export default function CommunityWorkspacePage() {
       if (error.response?.status === 403) setIsMember(false);
       else addToast(error.message || 'Could not load this community workspace.', 'error');
     } finally { setLoading(false); }
-  }, [id, module, search, chatChannel, resourceFolder, addToast]);
+  }, [id, module, search, chatChannel, resourceFolder, addToast, user]);
 
   useEffect(() => { refresh(); }, [refresh]);
   useEffect(() => { setMobileMenu(false); }, [module]);

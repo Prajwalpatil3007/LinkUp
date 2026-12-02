@@ -46,6 +46,13 @@ test('community workspace enforces membership and persists collaboration feature
     const category = 'Academics and Research';
     const { community } = await request('POST', '/communities', { name: 'Workspace QA', description: 'A private community for testing collaboration.', category, isPrivate: true }, owner.token, 201);
     const workspace = `/communities/${community._id}/workspace`;
+    const ownerMemberIndex = localStore.data.communityMembers.findIndex(entry => String(entry.community) === String(community._id) && String(entry.user) === String(owner.user._id));
+    assert.notEqual(ownerMemberIndex, -1);
+    const ownerMember = localStore.data.communityMembers.splice(ownerMemberIndex, 1)[0];
+    const ownerCommunity = await request('GET', `/communities/${community._id}`, undefined, owner.token);
+    assert.equal(ownerCommunity.isMember, true);
+    await request('GET', `${workspace}/overview`, undefined, owner.token);
+    localStore.data.communityMembers.push(ownerMember);
     await request('GET', `/communities/${community._id}`, undefined, outsider.token, 404);
     await request('POST', `/communities/${community._id}/join`, {}, member.token);
     await request('GET', `${workspace}/overview`, undefined, member.token, 403);
