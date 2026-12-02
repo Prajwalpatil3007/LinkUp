@@ -60,7 +60,7 @@ export const register = async (req, res) => {
 
     const token = signToken(user._id);
 
-    const userObj = { ...user };
+    const userObj = typeof user.toObject === 'function' ? user.toObject() : { ...user };
     delete userObj.password;
 
     res.status(201).json({
@@ -99,7 +99,7 @@ export const login = async (req, res) => {
 
     const token = signToken(user._id);
 
-    const userObj = { ...user };
+    const userObj = typeof user.toObject === 'function' ? user.toObject() : { ...user };
     delete userObj.password;
 
     res.status(200).json({
@@ -120,7 +120,7 @@ export const getMe = async (req, res) => {
     if (!user) {
       return res.status(404).json({ success: false, message: 'User not found.' });
     }
-    const userObj = { ...user };
+    const userObj = typeof user.toObject === 'function' ? user.toObject() : { ...user };
     delete userObj.password;
 
     const profile = await Profile.findOne({ user: req.user._id });
@@ -195,3 +195,4 @@ export const resetPassword = async (req, res) => {
     res.status(500).json({ success: false, message: err.message });
   }
 };
+
