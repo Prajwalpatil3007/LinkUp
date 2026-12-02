@@ -11,12 +11,15 @@ import {
   addComment 
 } from '../controllers/communityController.js';
 import { protect } from '../middleware/auth.js';
+import { optionalAuth } from '../middleware/auth.js';
 import { validateCategory, sanitizeContent } from '../middleware/validate.js';
+import communityWorkspaceRoutes from './communityWorkspaceRoutes.js';
 
 const router = express.Router();
 
-router.get('/', getCommunities);
-router.get('/:id', getCommunityById);
+router.get('/', optionalAuth, getCommunities);
+router.use('/:id/workspace', communityWorkspaceRoutes);
+router.get('/:id', optionalAuth, getCommunityById);
 router.post('/', protect, sanitizeContent, validateCategory, createCommunity);
 router.post('/:id/join', protect, joinCommunity);
 router.post('/:id/leave', protect, leaveCommunity);

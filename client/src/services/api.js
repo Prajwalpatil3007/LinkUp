@@ -85,7 +85,32 @@ export const communityAPI = {
   getPosts: (id) => api.get(`/communities/${id}/posts`),
   createPost: (id, data) => api.post(`/communities/${id}/posts`, data),
   likePost: (postId) => api.post(`/communities/posts/${postId}/like`),
-  addComment: (postId, data) => api.post(`/communities/posts/${postId}/comments`, data)
+  addComment: (postId, data) => api.post(`/communities/posts/${postId}/comments`, data),
+  workspace: (id) => `/communities/${id}/workspace`,
+  overview: (id) => api.get(`/communities/${id}/workspace/overview`),
+  getItems: (id, params) => api.get(`/communities/${id}/workspace/items`, { params }),
+  createItem: (id, data) => api.post(`/communities/${id}/workspace/items`, data),
+  updateItem: (id, itemId, data) => api.put(`/communities/${id}/workspace/items/${itemId}`, data),
+  deleteItem: (id, itemId) => api.delete(`/communities/${id}/workspace/items/${itemId}`),
+  deleteItem: (id, itemId) => api.delete(`/communities/${id}/workspace/items/${itemId}`),
+  react: (id, itemId, emoji = '👍') => api.post(`/communities/${id}/workspace/items/${itemId}/reactions`, { emoji }),
+  comment: (id, itemId, data) => api.post(`/communities/${id}/workspace/items/${itemId}/comments`, data),
+  bookmark: (id, itemId) => api.post(`/communities/${id}/workspace/items/${itemId}/bookmark`),
+  rsvp: (id, itemId, status = 'going', userId) => api.post(`/communities/${id}/workspace/items/${itemId}/rsvp`, { status, ...(userId ? { userId } : {}) }),
+  eventFeedback: (id, itemId, data) => api.post(`/communities/${id}/workspace/items/${itemId}/feedback`, data),
+  votePoll: (id, itemId, optionIndex) => api.post(`/communities/${id}/workspace/items/${itemId}/vote`, { optionIndex }),
+  updateProgress: (id, itemId) => api.post(`/communities/${id}/workspace/items/${itemId}/progress`),
+  members: (id, params) => api.get(`/communities/${id}/workspace/members`, { params }),
+  setMemberRole: (id, memberId, role) => api.put(`/communities/${id}/workspace/members/${memberId}/role`, { role }),
+  reviewRequest: (id, memberId, action) => api.put(`/communities/${id}/workspace/members/${memberId}/request`, { action }),
+  invite: (id, email) => api.post(`/communities/${id}/workspace/invitations`, { email }),
+  updateSettings: (id, data) => api.put(`/communities/${id}/workspace/settings`, data),
+  leaderboard: (id) => api.get(`/communities/${id}/workspace/leaderboard`),
+  analytics: (id) => api.get(`/communities/${id}/workspace/analytics`),
+  uploadResource: (id, formData, onUploadProgress) => api.post(`/communities/${id}/workspace/resources/upload`, formData, { headers: { 'Content-Type': 'multipart/form-data' }, onUploadProgress }),
+  downloadResource: (id, itemId, inline = false) => api.get(`/communities/${id}/workspace/resources/${itemId}/download${inline ? '?inline=true' : ''}`, { responseType: 'blob' }),
+  askAssistant: (id, prompt) => api.post(`/communities/${id}/workspace/assistant`, { prompt }),
+  linkProject: (id, itemId) => api.post(`/communities/${id}/workspace/items/${itemId}/link-project`)
 };
 
 export const organizationAPI = {

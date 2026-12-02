@@ -100,7 +100,13 @@ JWT_EXPIRE=7d
 FRONTEND_URL=http://localhost:5173
 NODE_ENV=development
 SEED_DEMO_DATA=false
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=your-server-only-service-role-key
+# Optional; defaults to projects
+SUPABASE_PROJECTS_TABLE=projects
 ```
+
+Project records use Supabase when `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are set; otherwise they use the configured MongoDB/local development store. Create the Supabase table by running [`server/supabase/projects.sql`](server/supabase/projects.sql) in the Supabase SQL Editor. Keep the service role key only in the server environment.
 
 The local demo seed data is created only when the database is empty. Never use its published demo passwords in a production deployment.
 
@@ -184,6 +190,13 @@ Default password for all demo accounts: **`Password123!`**
 - `POST /api/communities/:id/posts` - Create post / announcement
 - `POST /api/communities/posts/:postId/like` - Like / unlike post
 - `POST /api/communities/posts/:postId/comments` - Add comment
+- `GET /api/communities/:id/workspace/overview` - Workspace metrics and recent activity (members only)
+- `/api/communities/:id/workspace/items` - Create/search announcements, discussions, events, projects, polls, learning content, resources, mentorship and reports
+- `/api/communities/:id/workspace/members` - Search community members, review join requests, change roles and invite LinkUp members
+- `/api/communities/:id/workspace/resources/upload` - Upload a community file to the private Supabase Storage bucket
+- `/api/communities/:id/workspace/analytics` - Community engagement metrics (moderators only)
+
+See [WORKSPACE_SETUP.md](WORKSPACE_SETUP.md#community-management-workspace) for community workspace storage and AI configuration.
 
 ### People & Skill Matching
 - `GET /api/users` - Search people with rule-based matching score

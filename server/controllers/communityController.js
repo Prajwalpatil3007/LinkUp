@@ -16,6 +16,13 @@ export const getCommunities = async (req, res) => {
 
     let communities = await Community.find(filter).populate('creator', 'name avatar');
 
+    if (!req.user) communities = communities.filter(community => !community.isPrivate);
+    else {
+      const memberships = await CommunityMember.find({ user: req.user._id });
+      const visibleIds = new Set(memberships.filter(member => !member.status || member.status === 'active').map(member => String(member.community)));
+      communities = communities.filter(community => !community.isPrivate || String(community.creator?._id || community.creator) === String(req.user._id) || visibleIds.has(String(community._id)));
+    }
+
     if (search) {
       const q = search.toLowerCase();
       communities = communities.filter(c => 
@@ -37,15 +44,20 @@ export const getCommunityById = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Community not found.' });
     }
 
-    const members = await CommunityMember.find({ community: community._id }).populate('user', 'name avatar roles skills');
+    const populatedMembers = await CommunityMember.find({ community: community._id }).populate('user', 'name avatar roles skills');
+    const visibleMembers = populatedMembers.filter(member => !member.status || member.status === 'active');
     
     // Check if current user is member
     let isMember = false;
+    let isInvited = false;
     if (req.user) {
-      isMember = members.some(m => (m.user?._id || m.user)?.toString() === req.user._id.toString());
+      isMember = visibleMembers.some(m => (m.user?._id || m.user)?.toString() === req.user._id.toString());
+      const invitation = await CommunityMember.findOne({ community: community._id, user: req.user._id });
+      isInvited = invitation?.status === 'invited';
     }
+    if (community.isPrivate && !isMember && !isInvited && String(community.creator?._id || community.creator) !== String(req.user?._id || '')) return res.status(404).json({ success: false, message: 'Community not found.' });
 
-    res.status(200).json({ success: true, community, members, isMember });
+    res.status(200).json({ success: true, community, members: visibleMembers, isMember, isInvited });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -53,7 +65,7 @@ export const getCommunityById = async (req, res) => {
 
 export const createCommunity = async (req, res) => {
   try {
-    const { name, description, category, rules } = req.body;
+    const { name, description, category, rules, isPrivate } = req.body;
 
     if (!name || !description || !category) {
       return res.status(400).json({ success: false, message: 'Please provide name, description, and category.' });
@@ -69,6 +81,7 @@ export const createCommunity = async (req, res) => {
       category,
       creator: req.user._id,
       membersCount: 1,
+      isPrivate: !!isPrivate,
       rules: Array.isArray(rules) ? rules : (rules ? rules.split('\n').filter(r => r.trim()) : [
         'Be respectful and collaborative.',
         'Share knowledge and constructive feedback.',
@@ -111,18 +124,34 @@ export const joinCommunity = async (req, res) => {
     });
 
     if (existingMember) {
+      if (existingMember.status === 'pending') return res.status(200).json({ success: true, pending: true, message: 'Your request to join is awaiting moderator review.' });
+      if (existingMember.status === 'invited') {
+        await CommunityMember.findByIdAndUpdate(existingMember._id, { status: 'active' });
+        await Community.findByIdAndUpdate(community._id, { $inc: { membersCount: 1 } });
+        await Profile.findByIdAndUpdate(req.user._id, { $addToSet: { joinedCommunities: community._id } });
+        return res.status(200).json({ success: true, message: `You have joined "${community.name}". Welcome!` });
+      }
+      if (existingMember.status === 'rejected') {
+        const status = community.isPrivate ? 'pending' : 'active';
+        await CommunityMember.findByIdAndUpdate(existingMember._id, { status });
+        if (community.isPrivate) return res.status(200).json({ success: true, pending: true, message: 'Join request sent to the community moderators.' });
+        await Community.findByIdAndUpdate(community._id, { $inc: { membersCount: 1 } });
+        await Profile.findByIdAndUpdate(req.user._id, { $addToSet: { joinedCommunities: community._id } });
+        return res.status(200).json({ success: true, message: `You have joined "${community.name}". Welcome!` });
+      }
       return res.status(400).json({ success: false, message: 'You are already a member of this community.' });
     }
 
     await CommunityMember.create({
       community: community._id,
       user: req.user._id,
-      role: 'Member'
+      role: 'Member',
+      status: community.isPrivate ? 'pending' : 'active'
     });
 
-    await Community.findByIdAndUpdate(community._id, {
-      $inc: { membersCount: 1 }
-    });
+    if (community.isPrivate) return res.status(200).json({ success: true, pending: true, message: 'Join request sent to the community moderators.' });
+
+    await Community.findByIdAndUpdate(community._id, { $inc: { membersCount: 1 } });
 
     await Profile.findByIdAndUpdate(req.user._id, {
       $addToSet: { joinedCommunities: community._id }
@@ -144,14 +173,19 @@ export const leaveCommunity = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Community not found.' });
     }
 
+    const membership = await CommunityMember.findOne({ community: community._id, user: req.user._id });
+    if (!membership || (membership.status && membership.status !== 'active')) return res.status(400).json({ success: false, message: 'You are not an active member of this community.' });
+    if (membership.role === 'Admin') {
+      const admins = await CommunityMember.find({ community: community._id, role: 'Admin' });
+      if (admins.filter(member => !member.status || member.status === 'active').length <= 1) return res.status(400).json({ success: false, message: 'Assign another community admin before leaving.' });
+    }
+
     await CommunityMember.deleteMany({
       community: community._id,
       user: req.user._id
     });
 
-    await Community.findByIdAndUpdate(community._id, {
-      $inc: { membersCount: -1 }
-    });
+    await Community.findByIdAndUpdate(community._id, { $inc: { membersCount: -1 } });
 
     await Profile.findByIdAndUpdate(req.user._id, {
       $pull: { joinedCommunities: community._id }
@@ -168,7 +202,14 @@ export const leaveCommunity = async (req, res) => {
 
 export const getCommunityPosts = async (req, res) => {
   try {
-    const posts = await CommunityPost.find({ community: req.params.id })
+    const community = await Community.findById(req.params.id);
+    if (!community) return res.status(404).json({ success: false, message: 'Community not found.' });
+    if (community.isPrivate) {
+      if (!req.user) return res.status(404).json({ success: false, message: 'Community not found.' });
+      const member = await CommunityMember.findOne({ community: community._id, user: req.user._id });
+      if (!member || (member.status && member.status !== 'active')) return res.status(404).json({ success: false, message: 'Community not found.' });
+    }
+    const posts = await CommunityPost.find({ community: req.params.id, hidden: { $ne: true } })
       .populate('author', 'name avatar roles')
       .populate('comments.author', 'name avatar')
       .sort({ createdAt: -1 });
@@ -187,6 +228,11 @@ export const createCommunityPost = async (req, res) => {
     if (!community) {
       return res.status(404).json({ success: false, message: 'Community not found.' });
     }
+
+    const membership = await CommunityMember.findOne({ community: community._id, user: req.user._id });
+    if (membership?.status && membership.status !== 'active') return res.status(403).json({ success: false, message: 'Join the community before posting.' });
+    if (!membership && !req.user.roles?.includes('Administrator')) return res.status(403).json({ success: false, message: 'Join the community before posting.' });
+    if (isAnnouncement && !['Admin', 'Moderator'].includes(membership?.role) && !req.user.roles?.includes('Administrator')) return res.status(403).json({ success: false, message: 'Only community moderators can publish announcements.' });
 
     if (!title || !content) {
       return res.status(400).json({ success: false, message: 'Title and content are required.' });

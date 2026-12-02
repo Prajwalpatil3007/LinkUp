@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { localStore, isUsingMongo } from '../config/db.js';
+import { isSupabaseProjectsEnabled, listSupabaseProjects, insertSupabaseProject, saveSupabaseProject, removeSupabaseProject } from '../config/supabaseProjects.js';
 
 const modelCollections = new Map();
 const localLocks = new Map();
@@ -54,7 +55,8 @@ export function createModel(name, schemaDefinition, collectionKey) {
     }
 
     async exec() {
-      let results = this.collection.filter(item => matchFilter(item, this.filter));
+      const source = typeof this.collection === 'function' ? await this.collection() : this.collection;
+      let results = source.filter(item => matchFilter(item, this.filter));
 
       // Sorting
       if (this._sort) {
@@ -100,14 +102,15 @@ export function createModel(name, schemaDefinition, collectionKey) {
             const schemaPath = mongooseSchema.path(pop.path);
             const ref = schemaPath?.options?.ref || schemaPath?.caster?.options?.ref;
             if (!ref || !modelCollections.has(ref)) continue;
-            const populateAt = (node, segments) => {
-              if (Array.isArray(node)) return node.forEach(child => populateAt(child, segments));
+            const populateAt = async (node, segments) => {
+              if (Array.isArray(node)) return Promise.all(node.map(child => populateAt(child, segments)));
               if (!node) return;
               const [key, ...rest] = segments;
               if (rest.length) return populateAt(node[key], rest);
-              const resolve = value => {
+              const resolve = async value => {
                 const id = value?._id || value;
-                const found = localStore.getCollection(modelCollections.get(ref)).find(doc => doc._id === id);
+                let found = localStore.getCollection(modelCollections.get(ref)).find(doc => doc._id === id);
+                if (!found && isUsingMongo && mongoose.models[ref]) found = await mongoose.models[ref].findById(id).lean();
                 if (!found) return null;
                 let result = { ...found };
                 if (pop.select) {
@@ -119,9 +122,9 @@ export function createModel(name, schemaDefinition, collectionKey) {
                 delete result.resetPasswordExpires;
                 return result;
               };
-              node[key] = Array.isArray(node[key]) ? node[key].map(resolve) : resolve(node[key]);
+              node[key] = Array.isArray(node[key]) ? await Promise.all(node[key].map(resolve)) : await resolve(node[key]);
             };
-            populateAt(item, pop.path.split('.'));
+            await populateAt(item, pop.path.split('.'));
           }
         }
       }
@@ -203,7 +206,9 @@ export function createModel(name, schemaDefinition, collectionKey) {
       try { return await operation; } finally { if (localLocks.get(lockKey) === operation) localLocks.delete(lockKey); }
     },
     find(filter = {}) {
-      const coll = localStore.getCollection(collectionKey);
+      const coll = name === 'Project' && isSupabaseProjectsEnabled()
+        ? listSupabaseProjects
+        : localStore.getCollection(collectionKey);
       return new LocalQuery(coll, filter);
     },
 
@@ -218,6 +223,12 @@ export function createModel(name, schemaDefinition, collectionKey) {
     },
 
     async create(docData) {
+      if (name === 'Project' && isSupabaseProjectsEnabled()) {
+        const now = new Date().toISOString();
+        const document = new MongooseModel({ ...docData, createdAt: docData.createdAt || now, updatedAt: now });
+        await document.validate();
+        return insertSupabaseProject(plain(document));
+      }
       const coll = localStore.getCollection(collectionKey);
       const now = new Date().toISOString();
       const document = new MongooseModel({ ...docData, createdAt: docData.createdAt || now, updatedAt: now });
@@ -245,6 +256,20 @@ export function createModel(name, schemaDefinition, collectionKey) {
     },
 
     async findByIdAndUpdate(id, update, options = { new: true }) {
+      if (name === 'Project' && isSupabaseProjectsEnabled()) {
+        const current = await listSupabaseProjects().then(items => items.find(item => String(item._id) === String(id)));
+        if (!current) return null;
+        let data = { ...current, ...(update.$set || Object.fromEntries(Object.entries(update).filter(([key]) => !key.startsWith('$')))) };
+        if (update.$push) for (const [key, value] of Object.entries(update.$push)) data[key] = [...(data[key] || []), value];
+        if (update.$addToSet) for (const [key, value] of Object.entries(update.$addToSet)) if (!(data[key] || []).includes(value)) data[key] = [...(data[key] || []), value];
+        if (update.$pull) for (const [key, value] of Object.entries(update.$pull)) data[key] = (data[key] || []).filter(item => item !== value && item?._id !== value);
+        if (update.$inc) for (const [key, value] of Object.entries(update.$inc)) data[key] = (data[key] || 0) + value;
+        data.updatedAt = new Date().toISOString();
+        const document = new MongooseModel(data);
+        await document.validate();
+        const saved = await saveSupabaseProject(plain(document));
+        return options.new === false ? current : saved;
+      }
       const coll = localStore.getCollection(collectionKey);
       const index = coll.findIndex(item => item._id === id || item.id === id);
       if (index === -1) return null;
@@ -297,6 +322,7 @@ export function createModel(name, schemaDefinition, collectionKey) {
     },
 
     async findByIdAndDelete(id) {
+      if (name === 'Project' && isSupabaseProjectsEnabled()) return removeSupabaseProject(id);
       const coll = localStore.getCollection(collectionKey);
       const index = coll.findIndex(item => item._id === id || item.id === id);
       if (index === -1) return null;
@@ -306,6 +332,11 @@ export function createModel(name, schemaDefinition, collectionKey) {
     },
 
     async deleteMany(filter = {}) {
+      if (name === 'Project' && isSupabaseProjectsEnabled()) {
+        const matches = (await listSupabaseProjects()).filter(item => matchFilter(item, filter));
+        for (const item of matches) await removeSupabaseProject(item._id);
+        return { deletedCount: matches.length };
+      }
       const coll = localStore.getCollection(collectionKey);
       let count = 0;
       for (let i = coll.length - 1; i >= 0; i--) {
@@ -327,7 +358,7 @@ export function createModel(name, schemaDefinition, collectionKey) {
   // Bind real statics to the real model: Mongoose internally calls other statics
   // and constructs documents using `this`. A proxy can break those operations.
   return Object.fromEntries(Object.keys(LocalModel).map(method => [method, (...args) => {
-    if (!isUsingMongo) return LocalModel[method](...args);
+    if (!isUsingMongo || (name === 'Project' && isSupabaseProjectsEnabled())) return LocalModel[method](...args);
     if (method === 'compareAndUpdate') {
       const [id,revision,update] = args;
       return MongooseModel.findOneAndUpdate({ _id:id,$or:[{ revision },...(revision === 0 ? [{ revision:{ $exists:false } }] : [])] },{ $set:{ ...update,revision:revision+1 } },{ new:true,runValidators:true }).lean().transform(plain);

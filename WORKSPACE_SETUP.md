@@ -44,7 +44,7 @@ The supplied GitHub connection has read-only repository access. This delivery do
 
 ### Private cloud storage
 
-The server stores document versions in a private Supabase Storage bucket through Supabase's Storage HTTP API. Create a bucket named `linkup-project-files` (or choose another name and set it below) and keep it **private**. MongoDB continues to store each file's name, project, folder, creator, size, MIME type, and upload time.
+The server stores project documents and community resources in a private Supabase Storage bucket through Supabase's Storage HTTP API. Create a bucket named `linkup-project-files` (or choose another name and set it below) and keep it **private**. MongoDB stores each file's metadata and community/project association; community workspace content, events, memberships, discussions, and chat messages are also stored in MongoDB.
 
 Configure these values on the backend service only (Render → LinkUp API → Environment):
 
@@ -58,8 +58,13 @@ Use the project URL from the Supabase dashboard and a server-side service role/s
 
 In Render, open the API service's **Environment**, add the three variables, then choose **Save, rebuild, and deploy**. Until the URL and server key are present, production reports storage as unconfigured and rejects uploads. Local development can continue using its local file adapter.
 
-Supported uploads include PDF, Office documents, images, ZIP, and text/code files. The server checks extension, size (20 MB maximum), common signatures and permissions. HTML and code are served as text/plain attachments. Browser previews support images, PDF and text; Office and ZIP files require download. MIME/signature validation is not an antivirus scanner. No malware-scanning service was available for this delivery.
+Supported uploads include PDF, Office documents, images, ZIP, and text/code files. The server checks extension, size (20 MB maximum), common signatures and community membership before access. HTML and code are served as text/plain attachments. Community browser previews support images and PDF; Office and ZIP files require download. MIME/signature validation is not an antivirus scanner. No malware-scanning service is configured.
 
+### Community management workspace
+
+Open a community at `/communities/:id`. Members get the Overview, Announcements, Discussions, Community Chat, Events, Community Projects, Ideas & Polls, Learning Hub, Resources, Members, Mentorship, Leaderboard, Analytics, Moderation and Settings areas. Private communities require approval; admins/moderators control notices, learning content, join requests, reports and event attendance. Events notify confirmed attendees within 24 hours of their start. Group chat uses the existing authenticated Socket.IO endpoint.
+
+The community assistant reuses the existing AI Gateway configuration (`AI_GATEWAY_API_KEY` and `AI_MODEL`). It can answer from saved discussions, community item metadata, and the contents of up to eight plain-text resources (5,000 characters each) in the private bucket. PDF and Office file text extraction is not configured. Direct member-to-member messages open LinkUp's existing Messages feature. The community workspace needs MongoDB plus the private Supabase Storage bucket above; no new database or frontend secret is required.
 
 ### GitHub OAuth
 

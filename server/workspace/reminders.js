@@ -1,6 +1,8 @@
 import { Task, Milestone, Meeting } from './models.js';
 import { Project } from '../models/Project.js';
 import { notify } from './events.js';
+import { CommunityContent } from '../models/CommunityContent.js';
+import { Notification } from '../models/Notification.js';
 export async function sendWorkspaceReminders(now = Date.now()) {
   for (const [Model, dateField] of [
     [Task, 'deadline'],
@@ -28,6 +30,13 @@ export async function sendWorkspaceReminders(now = Date.now()) {
       );
       await Model.findByIdAndUpdate(item._id, { reminderSent: true });
     }
+  }
+  for (const event of await CommunityContent.find({ type: 'event' })) {
+    const startsAt = Date.parse(event.data?.startsAt);
+    if (!Number.isFinite(startsAt) || startsAt > now + 86400000 || startsAt < now || event.data?.reminderSent) continue;
+    const recipients = new Set((event.data?.rsvps || []).filter(rsvp => ['going', 'interested'].includes(rsvp.status)).map(rsvp => String(rsvp.user?._id || rsvp.user)));
+    for (const recipient of recipients) await Notification.create({ recipient, sender: null, type: 'community', title: `Upcoming event: ${event.title}`, message: `This community event starts ${new Date(startsAt).toLocaleString()}.`, link: `/communities/${event.community}/events` });
+    await CommunityContent.findByIdAndUpdate(event._id, { data: { ...event.data, reminderSent: true } });
   }
 }
 export function startWorkspaceReminders() {

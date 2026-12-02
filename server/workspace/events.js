@@ -4,6 +4,9 @@ import { User } from '../models/User.js';
 import { Project } from '../models/Project.js';
 import { Notification } from '../models/Notification.js';
 import { Activity, Preference } from './models.js';
+import { Community } from '../models/Community.js';
+import { CommunityMember } from '../models/CommunityMember.js';
+import { CommunityContent } from '../models/CommunityContent.js';
 import { idOf, memberIds, roleFor } from './access.js';
 let io;
 export function attachWorkspaceRealtime(server) {
@@ -37,6 +40,43 @@ export function attachWorkspaceRealtime(server) {
       } catch {
         if (typeof ack === 'function') ack({ success: false });
       }
+    });
+    socket.on('community:join', async (communityId, ack) => {
+      try {
+        const community = await Community.findById(communityId);
+        const member = await CommunityMember.findOne({ community: communityId, user: idOf(socket.data.user) });
+        if (!community || (member && member.status && member.status !== 'active') || (!member && !socket.data.user.roles?.includes('Administrator'))) throw new Error('Access denied');
+        await socket.join(`community:${communityId}`);
+        if (typeof ack === 'function') ack({ success: true });
+      } catch {
+        if (typeof ack === 'function') ack({ success: false });
+      }
+    });
+    socket.on('community:send', async (payload, ack) => {
+      try {
+        const communityId = String(payload?.communityId || '');
+        if (!socket.rooms.has(`community:${communityId}`)) throw new Error('Join the community first');
+        const text = String(payload?.text || '').trim();
+        if (!text || text.length > 4000) throw new Error('Message must be 1 to 4,000 characters');
+        const channel = String(payload?.channel || 'general').slice(0, 60);
+        const item = await CommunityContent.create({ community: communityId, createdBy: idOf(socket.data.user), type: 'chat', title: text.slice(0, 120), content: text, channel, data: { mentions: [...text.matchAll(/@([\w.-]+)/g)].map(match => match[1]).slice(0, 20) } });
+        const message = { ...item, createdBy: { _id: idOf(socket.data.user), name: socket.data.user.name, avatar: socket.data.user.avatar } };
+        io.to(`community:${communityId}`).emit('community:message', message);
+        const names = new Set(message.data.mentions.map(name => name.toLowerCase()));
+        if (names.size) {
+          const communityMembers = (await CommunityMember.find({ community: communityId }).populate('user', 'name')).filter(entry => !entry.status || entry.status === 'active');
+          for (const entry of communityMembers) {
+            if (idOf(entry.user) !== idOf(socket.data.user) && names.has(String(entry.user?.name || '').toLowerCase()))
+              await Notification.create({ recipient: idOf(entry.user), sender: idOf(socket.data.user), type: 'community', title: `Mentioned in #${channel}`, message: `${socket.data.user.name} mentioned you in ${community.name}.`, link: `/communities/${communityId}/chat` });
+          }
+        }
+        if (typeof ack === 'function') ack({ success: true, item: message });
+      } catch (error) {
+        if (typeof ack === 'function') ack({ success: false, message: error.message });
+      }
+    });
+    socket.on('community:typing', ({ communityId, channel }) => {
+      if (socket.rooms.has(`community:${communityId}`)) socket.to(`community:${communityId}`).emit('community:typing', { userId: idOf(socket.data.user), name: socket.data.user.name, channel });
     });
     socket.on('disconnecting', () => {
       for (const room of socket.rooms)

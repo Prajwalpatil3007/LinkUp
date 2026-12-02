@@ -23,7 +23,7 @@ const ProjectWorkspacePage = lazy(() => import('./pages/ProjectWorkspacePage'));
 const ProjectInvitationPage = lazy(() => import('./pages/ProjectWorkspacePage').then(module => ({ default:module.ProjectInvitationPage })));
 import ProjectDetailPage from './pages/ProjectDetailPage';
 import CommunitiesPage from './pages/CommunitiesPage';
-import CommunityDetailPage from './pages/CommunityDetailPage';
+import CommunityWorkspacePage from './pages/CommunityWorkspacePage';
 import PeopleDiscoveryPage from './pages/PeopleDiscoveryPage';
 import ApplicationsPage from './pages/ApplicationsPage';
 import MessagesPage from './pages/MessagesPage';
@@ -54,7 +54,7 @@ export default function App() {
                   <Route path="/projects/:id/workspace/:module?" element={<ProtectedRoute><ProjectWorkspacePage /></ProtectedRoute>} />
                   <Route path="/projects/:id" element={<ProjectDetailPage />} />
                   <Route path="/communities" element={<CommunitiesPage />} />
-                  <Route path="/communities/:id" element={<CommunityDetailPage />} />
+                  <Route path="/communities/:id/:module?" element={<CommunityWorkspacePage />} />
                   <Route path="/people" element={<PeopleDiscoveryPage />} />
                   <Route path="/people/:id" element={<ProfilePage />} />
                   <Route path="/organizations" element={<OrganizationsPage />} />

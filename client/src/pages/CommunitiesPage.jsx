@@ -30,7 +30,8 @@ export default function CommunitiesPage() {
     name: '',
     description: '',
     category: APPROVED_CATEGORIES[0],
-    rules: ''
+    rules: '',
+    isPrivate: false
   });
   const [creating, setCreating] = useState(false);
 
@@ -82,7 +83,8 @@ export default function CommunitiesPage() {
           name: '',
           description: '',
           category: APPROVED_CATEGORIES[0],
-          rules: ''
+          rules: '',
+          isPrivate: false
         });
         fetchCommunities();
       }
@@ -295,6 +297,11 @@ export default function CommunitiesPage() {
               onChange={(e) => setFormData({ ...formData, rules: e.target.value })}
             />
           </div>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: 9, marginTop: 8, color: 'var(--color-text-secondary)', fontSize: 13 }}>
+            <input type="checkbox" checked={formData.isPrivate} onChange={(e) => setFormData({ ...formData, isPrivate: e.target.checked })} />
+            Private community (moderator approval required)
+          </label>
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 20 }}>
             <button type="button" className="btn btn-ghost" onClick={() => setShowCreateModal(false)}>
