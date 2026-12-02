@@ -298,7 +298,10 @@ export function createModel(name, schemaDefinition, collectionKey) {
   };
 
   // Return a proxy that switches to Mongoose if MongoDB is active, otherwise LocalModel
-  return new Proxy(LocalModel, {
+  // The proxy target must remain constructible. Mongoose static methods such as
+  // Model.create() use `this` as a constructor internally (for example, `new this(doc)`).
+  // Using LocalModel (a plain object) as the target breaks that call in production.
+  return new Proxy(MongooseModel, {
     get(target, prop) {
       if (isUsingMongo && MongooseModel && typeof MongooseModel[prop] !== 'undefined') {
         return MongooseModel[prop];
@@ -307,3 +310,4 @@ export function createModel(name, schemaDefinition, collectionKey) {
     }
   });
 }
+
