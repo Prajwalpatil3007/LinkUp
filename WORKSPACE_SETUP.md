@@ -44,20 +44,22 @@ The supplied GitHub connection has read-only repository access. This delivery do
 
 ### Private cloud storage
 
-The server implements an S3-compatible storage adapter. For AWS S3, create a private bucket with Block Public Access enabled. Configure these backend variables:
+The server stores document versions in a private Supabase Storage bucket through Supabase's Storage HTTP API. Create a bucket named `linkup-project-files` (or choose another name and set it below) and keep it **private**. MongoDB continues to store each file's name, project, folder, creator, size, MIME type, and upload time.
+
+Configure these values on the backend service only (Render → LinkUp API → Environment):
 
 ```env
-AWS_REGION=
-S3_BUCKET=
-AWS_ACCESS_KEY_ID=
-AWS_SECRET_ACCESS_KEY=
-# Optional for compatible providers; confirm encryption support before use:
-S3_ENDPOINT=
+SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=YOUR_SERVER_SIDE_SECRET_KEY
+SUPABASE_STORAGE_BUCKET=linkup-project-files
 ```
 
-Grant the backend identity only the required `s3:PutObject`, `s3:GetObject` and `s3:DeleteObject` actions on this bucket's objects. Use a workload identity instead of static keys when the hosting platform supports it. Uploads use generated storage keys and AES256 server-side encryption. Downloads go through authenticated project membership checks. No bucket keys or presigned URLs are exposed in workspace responses. Only report/presentation files explicitly selected for a published public showcase are available without authentication; unpublishing or changing visibility revokes that route.
+Use the project URL from the Supabase dashboard and a server-side service role/secret key. The service key bypasses Supabase Storage's Row Level Security, so keep it in Render only and never put it in frontend variables, source code, Git, or chat. The bucket should remain private. LinkUp checks authentication and project membership in the backend before issuing temporary (five-minute) signed preview/download URLs or mutating documents. Files are saved under generated project-scoped paths; storage paths and Supabase credentials are excluded from browser responses. Only report/presentation files explicitly selected for a published public showcase are available through the existing public showcase route; unpublishing or changing visibility revokes that route.
+
+In Render, open the API service's **Environment**, add the three variables, then choose **Save, rebuild, and deploy**. Until the URL and server key are present, production reports storage as unconfigured and rejects uploads. Local development can continue using its local file adapter.
 
 Supported uploads include PDF, Office documents, images, ZIP, and text/code files. The server checks extension, size (20 MB maximum), common signatures and permissions. HTML and code are served as text/plain attachments. Browser previews support images, PDF and text; Office and ZIP files require download. MIME/signature validation is not an antivirus scanner. No malware-scanning service was available for this delivery.
+
 
 ### GitHub OAuth
 
@@ -108,7 +110,7 @@ npm run build
 
 Integration tests start an isolated temporary MongoDB process and also run against the local adapter. They do not contact the production database. The first MongoDB test downloads a platform-specific binary. Tests cover existing authentication/public sections, four workspace roles, cross-project IDs, invitations/revocation/replay, tasks/checklists/comments/dependencies, concurrent edits, milestones, meetings, reminder deduplication, notifications, discussion replies/votes/accepted solutions, group/direct-message visibility, file signatures/versions/download permissions, realtime membership, publication confirmation, public report access/revocation, archiving, member removal, ownership transfer and deletion.
 
-GitHub OAuth success/replay and credential encryption are exercised with mocked provider HTTP responses. AI output generation and S3 storage calls are tested with SDK mocks. These checks do not verify live provider accounts, OAuth app settings, S3 IAM/bucket configuration, or AI billing/model availability. Those require deployment credentials and staging smoke tests. Browser QA verifies real local UI persistence and responsive layouts; it does not constitute a live production deployment test.
+GitHub OAuth success/replay and credential encryption are exercised with mocked provider HTTP responses. AI output generation and Supabase Storage requests are tested with mocked HTTP responses. These checks do not verify live provider accounts, OAuth app settings, S3 IAM/bucket configuration, or AI billing/model availability. Those require deployment credentials and staging smoke tests. Browser QA verifies real local UI persistence and responsive layouts; it does not constitute a live production deployment test.
 
 This implementation targets a single API instance. The live presence registry, team-change serialization and reminder scheduler are process-local. Before running multiple API replicas, add a shared Socket.IO adapter/presence store and a distributed, idempotent reminder job; use database transactions/atomic membership claims for multi-record team changes. Ordinary workspace record edits use revision checks to reject concurrent overwrites. Read/modify/write operations on collections of nested replies and reactions still need load testing at the intended scale. Chat returns the latest 300 records per snapshot; activity history is limited to the latest 200 entries. Add cursor pagination and retention policies for larger deployments.
 
