@@ -1,8 +1,13 @@
 import mongoose from 'mongoose';
-import { localStore, generateId, isUsingMongo } from '../config/db.js';
+import { localStore, isUsingMongo } from '../config/db.js';
+
+const modelCollections = new Map();
+const localLocks = new Map();
+const plain = value => value == null ? value : JSON.parse(JSON.stringify(value));
 
 export function createModel(name, schemaDefinition, collectionKey) {
-  // 1. Create real Mongoose Schema and Model
+  modelCollections.set(name, collectionKey);
+  // Both storage adapters return plain JSON records to controllers.
   const mongooseSchema = new mongoose.Schema(schemaDefinition, {
     timestamps: true,
     toJSON: { virtuals: true },
@@ -25,6 +30,7 @@ export function createModel(name, schemaDefinition, collectionKey) {
       this._limit = null;
       this._skip = null;
       this._populateFields = [];
+      this._single = false;
     }
 
     sort(sortSpec) {
@@ -91,30 +97,36 @@ export function createModel(name, schemaDefinition, collectionKey) {
       if (this._populateFields.length > 0) {
         for (const item of results) {
           for (const pop of this._populateFields) {
-            const field = pop.path;
-            const refVal = item[field];
-            if (!refVal) continue;
-
-            const targetId = typeof refVal === 'object' && refVal._id ? refVal._id : refVal;
-            // Search across known collections: users, organizations, opportunities
-            let found = localStore.getCollection('users').find(u => u._id === targetId || u.id === targetId);
-            if (!found) {
-              found = localStore.getCollection('organizations').find(o => o._id === targetId || o.id === targetId);
-            }
-            if (!found) {
-              found = localStore.getCollection('opportunities').find(op => op._id === targetId || op.id === targetId);
-            }
-
-            if (found) {
-              const populatedObj = { ...found };
-              delete populatedObj.password;
-              item[field] = populatedObj;
-            }
+            const schemaPath = mongooseSchema.path(pop.path);
+            const ref = schemaPath?.options?.ref || schemaPath?.caster?.options?.ref;
+            if (!ref || !modelCollections.has(ref)) continue;
+            const populateAt = (node, segments) => {
+              if (Array.isArray(node)) return node.forEach(child => populateAt(child, segments));
+              if (!node) return;
+              const [key, ...rest] = segments;
+              if (rest.length) return populateAt(node[key], rest);
+              const resolve = value => {
+                const id = value?._id || value;
+                const found = localStore.getCollection(modelCollections.get(ref)).find(doc => doc._id === id);
+                if (!found) return null;
+                let result = { ...found };
+                if (pop.select) {
+                  const fields = pop.select.split(' ').filter(Boolean);
+                  result = Object.fromEntries(Object.entries(result).filter(([key]) => key === '_id' || fields.includes(key)));
+                }
+                delete result.password;
+                delete result.resetPasswordToken;
+                delete result.resetPasswordExpires;
+                return result;
+              };
+              node[key] = Array.isArray(node[key]) ? node[key].map(resolve) : resolve(node[key]);
+            };
+            populateAt(item, pop.path.split('.'));
           }
         }
       }
 
-      return results;
+      return this._single ? (results[0] || null) : results;
     }
 
     then(resolve, reject) {
@@ -179,6 +191,17 @@ export function createModel(name, schemaDefinition, collectionKey) {
   }
 
   const LocalModel = {
+    async compareAndUpdate(id, revision, update) {
+      const lockKey = `${name}:${id}`;
+      const previous = localLocks.get(lockKey) || Promise.resolve();
+      const operation = previous.catch(() => {}).then(async () => {
+        const current = await this.findById(id);
+        if (!current || (current.revision || 0) !== revision) return null;
+        return this.findByIdAndUpdate(id,{ ...update,revision:revision+1 });
+      });
+      localLocks.set(lockKey,operation);
+      try { return await operation; } finally { if (localLocks.get(lockKey) === operation) localLocks.delete(lockKey); }
+    },
     find(filter = {}) {
       const coll = localStore.getCollection(collectionKey);
       return new LocalQuery(coll, filter);
@@ -186,17 +209,8 @@ export function createModel(name, schemaDefinition, collectionKey) {
 
     findOne(filter = {}) {
       const query = this.find(filter).limit(1);
-      return {
-        sort: (s) => query.sort(s),
-        populate: (p, sel) => query.populate(p, sel),
-        async exec() {
-          const list = await query.exec();
-          return list[0] || null;
-        },
-        then(resolve, reject) {
-          return this.exec().then(resolve, reject);
-        }
-      };
+      query._single = true;
+      return query;
     },
 
     findById(id) {
@@ -206,12 +220,16 @@ export function createModel(name, schemaDefinition, collectionKey) {
     async create(docData) {
       const coll = localStore.getCollection(collectionKey);
       const now = new Date().toISOString();
-      const doc = {
-        _id: docData._id || generateId(),
-        ...docData,
-        createdAt: docData.createdAt || now,
-        updatedAt: now
-      };
+      const document = new MongooseModel({ ...docData, createdAt: docData.createdAt || now, updatedAt: now });
+      await document.validate();
+      const doc = plain(document);
+      for (const [field, schemaPath] of Object.entries(mongooseSchema.paths)) {
+        if (schemaPath.options.unique && coll.some(item => item[field] === doc[field])) {
+          const error = new Error(`Duplicate ${field}`);
+          error.code = 11000;
+          throw error;
+        }
+      }
       coll.unshift(doc);
       localStore.save();
       return JSON.parse(JSON.stringify(doc));
@@ -237,7 +255,13 @@ export function createModel(name, schemaDefinition, collectionKey) {
       if (update.$set) {
         updatedData = { ...updatedData, ...update.$set };
       } else {
-        updatedData = { ...updatedData, ...update };
+        updatedData = { ...updatedData, ...Object.fromEntries(Object.entries(update).filter(([key]) => !key.startsWith('$'))) };
+      }
+
+      if (update.$push) {
+        for (const [key, value] of Object.entries(update.$push)) {
+          updatedData[key] = [...(updatedData[key] || []), value];
+        }
       }
 
       if (update.$addToSet) {
@@ -264,6 +288,9 @@ export function createModel(name, schemaDefinition, collectionKey) {
       }
 
       updatedData.updatedAt = new Date().toISOString();
+      const document = new MongooseModel(updatedData);
+      await document.validate();
+      updatedData = plain(document);
       coll[index] = updatedData;
       localStore.save();
       return JSON.parse(JSON.stringify(options.new ? updatedData : current));
@@ -297,17 +324,19 @@ export function createModel(name, schemaDefinition, collectionKey) {
     }
   };
 
-  // Return a proxy that switches to Mongoose if MongoDB is active, otherwise LocalModel
-  // The proxy target must remain constructible. Mongoose static methods such as
-  // Model.create() use `this` as a constructor internally (for example, `new this(doc)`).
-  // Using LocalModel (a plain object) as the target breaks that call in production.
-  return new Proxy(MongooseModel, {
-    get(target, prop) {
-      if (isUsingMongo && MongooseModel && typeof MongooseModel[prop] !== 'undefined') {
-        return MongooseModel[prop];
-      }
-      return LocalModel[prop];
+  // Bind real statics to the real model: Mongoose internally calls other statics
+  // and constructs documents using `this`. A proxy can break those operations.
+  return Object.fromEntries(Object.keys(LocalModel).map(method => [method, (...args) => {
+    if (!isUsingMongo) return LocalModel[method](...args);
+    if (method === 'compareAndUpdate') {
+      const [id,revision,update] = args;
+      return MongooseModel.findOneAndUpdate({ _id:id,$or:[{ revision },...(revision === 0 ? [{ revision:{ $exists:false } }] : [])] },{ $set:{ ...update,revision:revision+1 } },{ new:true,runValidators:true }).lean().transform(plain);
     }
-  });
+    if (method === 'findByIdAndUpdate') {
+      args[2] = { new: true, ...args[2], runValidators: true };
+    }
+    const result = MongooseModel[method](...args);
+    if (result && typeof result.lean === 'function') return result.lean().transform(plain);
+    return Promise.resolve(result).then(plain);
+  }]));
 }
-

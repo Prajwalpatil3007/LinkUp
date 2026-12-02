@@ -21,7 +21,15 @@ const projectSchema = {
     status: { type: String, enum: ['Pending', 'Accepted', 'Rejected'], default: 'Pending' }
   }],
   status: { type: String, enum: ['Active', 'Completed', 'Archived'], default: 'Active' },
-  githubUrl: { type: String, default: '' }
+  githubUrl: { type: String, default: '' },
+  visibility: { type: String, enum: ['Public', 'Private', 'Invite Only'], default: 'Public' },
+  coverImage: { type: String, default: '' },
+  startDate: { type: String, default: '' },
+  deadline: { type: String, default: '' },
+  technologies: [String],
+  showcase: { type: mongoose.Schema.Types.Mixed, default: null },
+  publishedAt: { type: Date, default: null },
+  revision: { type: Number, default: 0 }
 };
 
 export const Project = createModel('Project', projectSchema, 'projects');

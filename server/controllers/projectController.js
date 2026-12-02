@@ -1,3 +1,4 @@
+import { roleFor, idOf } from '../workspace/access.js';
 import { Project } from '../models/Project.js';
 import { Notification } from '../models/Notification.js';
 import { APPROVED_CATEGORIES } from '../utils/constants.js';
@@ -18,6 +19,8 @@ export const getProjects = async (req, res) => {
       .populate('owner', 'name avatar location roles')
       .populate('members.user', 'name avatar roles');
 
+    projects = projects.filter(project => !project.visibility || project.visibility === 'Public' || req.user && roleFor(project,req.user));
+
     if (search) {
       const q = search.toLowerCase();
       projects = projects.filter(p => 
@@ -32,6 +35,7 @@ export const getProjects = async (req, res) => {
       projects = projects.filter(p => p.requiredSkills && p.requiredSkills.some(s => s.toLowerCase().includes(sk)));
     }
 
+    projects = projects.map(project => ({ ...project, joinRequests:project.joinRequests.filter(request => req.user && (idOf(project.owner) === idOf(req.user) || idOf(request.user) === idOf(req.user))) }));
     res.status(200).json({ success: true, count: projects.length, projects });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -49,6 +53,8 @@ export const getProjectById = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Project not found.' });
     }
 
+    if (project.visibility && project.visibility !== 'Public' && (!req.user || !roleFor(project,req.user))) return res.status(404).json({ success:false,message:'Project not found.' });
+    project.joinRequests = project.joinRequests.filter(request => req.user && (idOf(project.owner) === idOf(req.user) || idOf(request.user) === idOf(req.user)));
     res.status(200).json({ success: true, project });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -76,6 +82,7 @@ export const createProject = async (req, res) => {
       duration: duration || '3 months',
       githubUrl: githubUrl || '',
       owner: req.user._id,
+      visibility: 'Public',
       members: [{
         user: req.user._id,
         role: 'Project Lead',
@@ -102,6 +109,7 @@ export const requestJoinProject = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Project not found.' });
     }
 
+    if (project.status !== 'Active' || project.visibility && project.visibility !== 'Public') return res.status(403).json({ success:false,message:'This project requires an invitation or is not accepting members.' });
     const userIdStr = req.user._id.toString();
 
     // Check if already a member
@@ -149,7 +157,8 @@ export const requestJoinProject = async (req, res) => {
 
 export const handleJoinRequest = async (req, res) => {
   try {
-    const { action } = req.body; // 'accept' or 'reject'
+    const { action } = req.body;
+    if (!['accept','reject'].includes(action)) return res.status(400).json({ success:false,message:'Invalid action.' });
     const { id, requestId } = req.params;
 
     const project = await Project.findById(id);
@@ -157,6 +166,7 @@ export const handleJoinRequest = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Project not found.' });
     }
 
+    if (project.status === 'Archived') return res.status(409).json({ success:false,message:'This project is archived.' });
     if (project.owner.toString() !== req.user._id.toString()) {
       return res.status(403).json({ success: false, message: 'Only the project lead can accept or reject join requests.' });
     }
@@ -166,12 +176,13 @@ export const handleJoinRequest = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Join request not found.' });
     }
 
+    if (reqItem.status !== 'Pending') return res.status(409).json({ success:false,message:'This request has already been reviewed.' });
     reqItem.status = action === 'accept' ? 'Accepted' : 'Rejected';
 
     if (action === 'accept') {
       project.members.push({
         user: reqItem.user,
-        role: 'Collaborator',
+        role: 'Team Member',
         joinedAt: new Date()
       });
     }

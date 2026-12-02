@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { NotificationProvider } from './context/NotificationContext';
@@ -19,6 +19,8 @@ import ExploreOpportunitiesPage from './pages/ExploreOpportunitiesPage';
 import OpportunityDetailPage from './pages/OpportunityDetailPage';
 import CreateOpportunityPage from './pages/CreateOpportunityPage';
 import ProjectsPage from './pages/ProjectsPage';
+const ProjectWorkspacePage = lazy(() => import('./pages/ProjectWorkspacePage'));
+const ProjectInvitationPage = lazy(() => import('./pages/ProjectWorkspacePage').then(module => ({ default:module.ProjectInvitationPage })));
 import ProjectDetailPage from './pages/ProjectDetailPage';
 import CommunitiesPage from './pages/CommunitiesPage';
 import CommunityDetailPage from './pages/CommunityDetailPage';
@@ -40,7 +42,7 @@ export default function App() {
             <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
               <Navbar />
               <main style={{ flex: 1 }}>
-                <Routes>
+                <Suspense fallback={<div className="container" role="status" style={{ padding:40 }}>Loading project workspace…</div>}><Routes>
                   {/* Public Core Routes */}
                   <Route path="/" element={<LandingPage />} />
                   <Route path="/login" element={<LoginPage />} />
@@ -48,6 +50,8 @@ export default function App() {
                   <Route path="/explore" element={<ExploreOpportunitiesPage />} />
                   <Route path="/opportunities/:id" element={<OpportunityDetailPage />} />
                   <Route path="/projects" element={<ProjectsPage />} />
+                  <Route path="/projects/invitations/:token" element={<ProtectedRoute><ProjectInvitationPage /></ProtectedRoute>} />
+                  <Route path="/projects/:id/workspace/:module?" element={<ProtectedRoute><ProjectWorkspacePage /></ProtectedRoute>} />
                   <Route path="/projects/:id" element={<ProjectDetailPage />} />
                   <Route path="/communities" element={<CommunitiesPage />} />
                   <Route path="/communities/:id" element={<CommunityDetailPage />} />
@@ -111,7 +115,7 @@ export default function App() {
 
                   {/* Fallback */}
                   <Route path="*" element={<NotFoundPage />} />
-                </Routes>
+                </Routes></Suspense>
               </main>
               <Footer />
             </div>
