@@ -306,7 +306,7 @@ export function createModel(name, schemaDefinition, collectionKey) {
       if (isUsingMongo && MongooseModel && typeof MongooseModel[prop] !== 'undefined') {
         return MongooseModel[prop];
       }
-      return target[prop];
+      return LocalModel[prop];
     }
   });
 }
