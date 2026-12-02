@@ -1,11 +1,10 @@
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { S3Client } from '@aws-sdk/client-s3';
 import { MockLanguageModelV4 } from 'ai/test';
 process.env.NODE_ENV = 'test';
 const { generateAssistant } = await import('../workspace/services.js');
 const { localStore } = await import('../config/db.js');
-const { putFile, readFile, removeFile, storageStatus, validateUpload } =
+const { putFile, readFile, removeFile, signedFileUrl, storageStatus, validateUpload } =
   await import('../workspace/storage.js');
 function model(text) {
   return new MockLanguageModelV4({
@@ -63,45 +62,68 @@ test('AI task suggestions are structured, validated drafts and never save themse
     ),
   );
 });
-test('cloud storage uses private generated keys, encryption, download and deletion commands', async () => {
-  process.env.S3_BUCKET = 'test-private-bucket';
-  process.env.AWS_REGION = 'us-east-1';
+test('Supabase Storage uses private project-scoped keys, signed links and deletion', async () => {
+  process.env.SUPABASE_URL = 'https://linkup-test.supabase.co';
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-server-secret';
+  process.env.SUPABASE_STORAGE_BUCKET = 'test-private-bucket';
   const objects = new Map(),
     calls = [];
-  const mocked = mock.method(S3Client.prototype, 'send', async (command) => {
-    calls.push(command);
-    if (command.constructor.name === 'PutObjectCommand') {
-      objects.set(command.input.Key, command.input.Body);
-      return {};
+  const mocked = mock.method(globalThis, 'fetch', async (input, options = {}) => {
+    const url = new URL(input);
+    calls.push({ url, options });
+    const parts = decodeURIComponent(url.pathname).split('/');
+    const bucketIndex = parts.indexOf('test-private-bucket');
+    const key = parts.slice(bucketIndex + 1).join('/');
+    if (options.method === 'POST' && !url.pathname.includes('/sign/')) {
+      objects.set(key, options.body);
+      return new Response('{}', { status: 200 });
     }
-    if (command.constructor.name === 'GetObjectCommand')
-      return { Body: objects.get(command.input.Key) };
-    if (command.constructor.name === 'DeleteObjectCommand') {
-      objects.delete(command.input.Key);
-      return {};
+    if (options.method === 'POST' && url.pathname.includes('/sign/')) {
+      return new Response(JSON.stringify({ signedURL: `/object/sign/test-private-bucket/${key}?token=test-token` }), { status: 200 });
     }
-    throw new Error('Unexpected command');
+    if (!options.method || options.method === 'GET')
+      return new Response(objects.get(key) || 'missing', { status: objects.has(key) ? 200 : 404 });
+    if (options.method === 'DELETE') {
+      const { prefixes } = JSON.parse(options.body);
+      prefixes.forEach((prefix) => objects.delete(prefix));
+      return new Response('{}', { status: 200 });
+    }
+    throw new Error('Unexpected Storage API request');
   });
   try {
     const file = { originalname: 'report.txt', size: 12, buffer: Buffer.from('Private work') };
     const version = await putFile('a'.repeat(24), file);
     assert.equal(storageStatus(), 'cloud');
     assert.match(version.key, /^[a-f\d]{24}\/[a-f\d-]{36}$/);
-    assert.equal(calls[0].input.ServerSideEncryption, 'AES256');
-    assert.equal(calls[0].input.Bucket, 'test-private-bucket');
+    assert.match(calls[0].url.pathname, /test-private-bucket/);
+    assert.equal(calls[0].options.headers['Content-Type'], 'text/plain');
+    assert.equal(calls[0].options.headers.Authorization, 'Bearer test-server-secret');
     assert.equal((await readFile(version.key)).toString(), 'Private work');
+    const url = await signedFileUrl(version.key, {
+      name: 'report.txt',
+      inline: true,
+    });
+    const signed = new URL(url);
+    assert.equal(signed.searchParams.get('token'), 'test-token');
+    assert.equal(signed.searchParams.has('download'), false);
+    const download = new URL(await signedFileUrl(version.key, { name: 'report.txt' }));
+    assert.equal(download.searchParams.get('download'), 'report.txt');
     await removeFile(version.key);
     assert.equal(objects.size, 0);
     await assert.rejects(() => readFile('../private-file'), /Invalid storage key/);
   } finally {
     mocked.mock.restore();
-    delete process.env.S3_BUCKET;
-    delete process.env.AWS_REGION;
+    delete process.env.SUPABASE_URL;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    delete process.env.SUPABASE_STORAGE_BUCKET;
   }
 });
 test('production refuses unconfigured storage and rejects oversized or mismatched files', async () => {
   process.env.NODE_ENV = 'production';
   try {
+    process.env.SUPABASE_URL = 'https://linkup-test.supabase.co';
+    process.env.SUPABASE_STORAGE_BUCKET = 'test-private-bucket';
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     assert.equal(storageStatus(), 'unconfigured');
     await assert.rejects(
       () =>
@@ -110,7 +132,7 @@ test('production refuses unconfigured storage and rejects oversized or mismatche
           size: 4,
           buffer: Buffer.from('text'),
         }),
-      /Cloud storage is not configured/,
+      /Supabase Storage is not configured/,
     );
     assert.throws(
       () => validateUpload({ originalname: 'report.pdf', size: 4, buffer: Buffer.from('text') }),
@@ -127,5 +149,9 @@ test('production refuses unconfigured storage and rejects oversized or mismatche
     );
   } finally {
     process.env.NODE_ENV = 'test';
+    delete process.env.SUPABASE_URL;
+    delete process.env.SUPABASE_STORAGE_BUCKET;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
   }
 });
+
