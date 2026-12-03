@@ -9,10 +9,11 @@ import { protect } from '../middleware/auth.js';
 import { validateCategory, sanitizeContent } from '../middleware/validate.js';
 
 const router = express.Router();
+router.use(protect);
 
 router.get('/', getOrganizations);
 router.get('/:id', getOrganizationById);
-router.post('/', protect, sanitizeContent, validateCategory, createOrganization);
-router.post('/:id/verification', protect, submitVerificationRequest);
+router.post('/', sanitizeContent, validateCategory, createOrganization);
+router.post('/:id/verification', submitVerificationRequest);
 
 export default router;

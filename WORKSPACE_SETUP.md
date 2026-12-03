@@ -1,6 +1,6 @@
 # LinkUp Project Workspace
 
-This upgrade extends the existing LinkUp application. React, Vite, Express, JWT authentication, the existing User and Project models, branding, homepage and navigation remain in use. Workspace data lives in project-scoped MongoDB collections; users and projects are not duplicated.
+This upgrade extends the existing LinkUp application. React, Vite, Express, Firebase Authentication, the existing User and Project models, branding, homepage and navigation remain in use. Workspace data lives in project-scoped MongoDB collections; users and projects are not duplicated.
 
 ## Development plan and implementation
 
@@ -20,7 +20,7 @@ Use Node.js 22 or 24 LTS. From the repository root:
 npm run install:all
 ```
 
-Copy `server/.env.example` to `server/.env` and set `JWT_SECRET` to a long random value. MongoDB is recommended. The JSON datastore and private local upload directory are available only for development. Then:
+Copy `server/.env.example` to `server/.env` and configure Firebase Admin with a service account JSON or Google Application Default Credentials. Copy Firebase web app settings into `client/.env.local`. Enable Firebase Email/Password sign-in, authorize the app domain, and set the custom verification/password-reset email action handler to `https://<your-app-domain>/verify-email`. MongoDB is recommended. The JSON datastore and private local upload directory are available only for development. Then:
 
 ```sh
 npm run build
@@ -36,10 +36,10 @@ Local demo accounts use the pre-existing seed workflow. They are development-onl
 The supplied GitHub connection has read-only repository access. This delivery does not push to the friend's repository or change its live Render/Vercel deployments. The owner must review and apply the source, then redeploy both services.
 
 1. Back up the production database. Use a staging MongoDB database to verify the upgrade first.
-2. In Render, use `server/` as Root Directory, `npm ci` as Build Command and `npm start` as Start Command. Use a current Node LTS runtime. Set `NODE_ENV=production`, `MONGODB_URI`, a strong `JWT_SECRET`, and `FRONTEND_URL=https://link-up-ochre.vercel.app`. Preserve the current JWT secret if existing sessions must continue working. Keep `SEED_DEMO_DATA=false`.
+2. In Render, use `server/` as Root Directory, `npm ci` as Build Command and `npm start` as Start Command. Use a current Node LTS runtime. Set `NODE_ENV=production`, `MONGODB_URI`, `FIREBASE_PROJECT_ID`, `FIREBASE_SERVICE_ACCOUNT_JSON` (or Google Application Default Credentials), `JWT_SECRET` for GitHub OAuth state, and `FRONTEND_URL=https://link-up-ochre.vercel.app`. Keep `SEED_DEMO_DATA=false`.
 3. Configure the optional integrations below. In production, missing cloud storage credentials disable uploads; missing AI/GitHub credentials show clear setup messages. No simulated provider output is displayed.
 4. In Vercel, either leave Root Directory at the repository root and use the root `vercel.json`, or set it to `client/` and use the Vite defaults plus `client/vercel.json`. The root config explicitly builds `client/dist`. Both proxy `/api` to the existing Render service. Update both proxy destinations if the service URL changes.
-5. Leave `VITE_API_URL` unset to use the same-origin proxy, or configure it with the backend origin or its `/api` URL. Trailing slashes and an existing `/api` suffix are normalized. Set `VITE_REALTIME_URL` to the public Render origin for direct realtime transport, and include the exact Vercel origin in Render's `FRONTEND_URL`. Browser public variables must never contain secrets. Rebuild after changing Vite variables.
+5. Set the four Firebase web app settings (`VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`) in Vercel and add the Vercel domain to Firebase Authentication's authorized domains. In Firebase Console, enable Email/Password and set the verification/password-reset template action URL to `https://link-up-ochre.vercel.app/verify-email`. Leave `VITE_API_URL` unset to use the same-origin proxy, or configure it with the backend origin or its `/api` URL. Trailing slashes and an existing `/api` suffix are normalized. Set `VITE_REALTIME_URL` to the public Render origin for direct realtime transport, and include the exact Vercel origin in Render's `FRONTEND_URL`. Browser public variables must never contain service-account secrets. Rebuild after changing Vite variables.
 6. Redeploy Render first, then Vercel. Test registration/login, project creation, an invitation using a second account, task changes across two browsers, file upload/download, and a private project from an unrelated account. Public showcase publication requires the owner's explicit in-app review and confirmation.
 
 ### Private cloud storage

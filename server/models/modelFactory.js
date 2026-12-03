@@ -118,6 +118,8 @@ export function createModel(name, schemaDefinition, collectionKey) {
                   result = Object.fromEntries(Object.entries(result).filter(([key]) => key === '_id' || fields.includes(key)));
                 }
                 delete result.password;
+                delete result.firebaseUid;
+                delete result.emailCanonical;
                 delete result.resetPasswordToken;
                 delete result.resetPasswordExpires;
                 return result;
@@ -156,6 +158,11 @@ export function createModel(name, schemaDefinition, collectionKey) {
       const itemVal = item[key];
 
       if (rule && typeof rule === 'object' && !Array.isArray(rule)) {
+        if (rule.$exists !== undefined) {
+          const exists = itemVal !== undefined;
+          if (exists !== rule.$exists) return false;
+          continue;
+        }
         if (rule.$regex) {
           const flags = rule.$options || '';
           const reg = new RegExp(rule.$regex, flags);

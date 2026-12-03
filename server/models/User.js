@@ -5,6 +5,9 @@ import bcrypt from 'bcryptjs';
 const userSchema = {
   name: { type: String, required: true },
   email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+  emailCanonical: { type: String, unique: true, sparse: true, lowercase: true },
+  firebaseUid: { type: String, unique: true, sparse: true },
+  emailVerified: { type: Boolean, default: false },
   password: { type: String, required: true },
   roles: [{ type: String, default: 'Student' }], // Students, Residents, Professionals, NGO, Educational Institution, Startup, Organiser, Admin
   location: { type: String, default: '' },

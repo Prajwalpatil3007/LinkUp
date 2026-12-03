@@ -1,6 +1,6 @@
 import { Server } from 'socket.io';
-import jwt from 'jsonwebtoken';
 import { User } from '../models/User.js';
+import { getFirebaseAdminAuth } from '../config/firebaseAdmin.js';
 import { Project } from '../models/Project.js';
 import { Notification } from '../models/Notification.js';
 import { Activity, Preference } from './models.js';
@@ -20,9 +20,10 @@ export function attachWorkspaceRealtime(server) {
   });
   io.use(async (socket, next) => {
     try {
-      const decoded = jwt.verify(socket.handshake.auth.token, process.env.JWT_SECRET);
-      const user = await User.findById(decoded.id);
-      if (!user || user.isSuspended) throw new Error('Invalid user');
+      const decoded = await getFirebaseAdminAuth().verifyIdToken(socket.handshake.auth.token, true);
+      if (!decoded.email_verified || !decoded.email) throw new Error('Email not verified');
+      const user = await User.findOne({ firebaseUid: decoded.uid });
+      if (!user || user.isSuspended || user.email.toLowerCase() !== decoded.email.toLowerCase()) throw new Error('Invalid user');
       socket.data.user = user;
       next();
     } catch {

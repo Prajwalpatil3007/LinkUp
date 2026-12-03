@@ -1718,3 +1718,28 @@
   margin-top: 10px;
   width: 100%;
 }
+.ws-upload-progress {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 18px;
+}
+.ws-upload-progress-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(100px, 2fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--ws-border, #e3ebf0);
+  border-radius: 10px;
+  background: var(--ws-card, #fff);
+  font-size: 0.85rem;
+}
+.ws-upload-progress-item > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-upload-progress-item progress {
+  width: 100%;
+  accent-color: #176b87;
+}

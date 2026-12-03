@@ -28,7 +28,8 @@ export function Files({ data, user, api, act, write, manage }) {
     [sort, setSort] = useState('name'),
     [editor, setEditor] = useState(null),
     [deleting, setDeleting] = useState(null),
-    [preview, setPreview] = useState(null);
+    [preview, setPreview] = useState(null),
+    [uploads, setUploads] = useState([]);
   useEffect(
     () => () => {
       if (preview?.url) URL.revokeObjectURL(preview.url);
@@ -54,18 +55,46 @@ export function Files({ data, user, api, act, write, manage }) {
             : a.name.localeCompare(b.name)),
     );
   const upload = (file, fileId = '') => {
-    if (file) act(() => api.upload(file, folder, fileId));
+    if (!file) return;
+    const id = `${Date.now()}-${Math.random()}`;
+    setUploads((items) => [...items, { id, name: file.name, progress: 0 }]);
+    void act(() =>
+      api.upload(file, folder, fileId, (progress) =>
+        setUploads((items) => items.map((item) => (item.id === id ? { ...item, progress } : item))),
+      ),
+    )
+      .then((result) => {
+        if (result?.success)
+          setUploads((items) => items.map((item) => (item.id === id ? { ...item, progress: 100 } : item)));
+      })
+      .finally(() => setTimeout(() => setUploads((items) => items.filter((item) => item.id !== id)), 1800));
   };
   const showPreview = (file) =>
     act(async () => {
-      const blob = await api.download(file);
       const mime = file.versions.at(-1)?.mime;
-      if (mime?.startsWith('text/'))
+      if (mime?.startsWith('text/')) {
+        const blob = await api.download(file);
         setPreview({ name: file.name, text: (await blob.text()).slice(0, 200000) });
-      else if (mime?.startsWith('image/') || mime === 'application/pdf')
-        setPreview({ name: file.name, url: URL.createObjectURL(blob), mime });
-      else setPreview({ name: file.name, unsupported: true });
+      } else if (mime?.startsWith('image/') || mime === 'application/pdf') {
+        const url = await api.signedUrl(file, undefined, 'inline');
+        if (url) setPreview({ name: file.name, url, mime });
+        else {
+          const blob = await api.download(file);
+          setPreview({ name: file.name, url: URL.createObjectURL(blob), mime });
+        }
+      } else setPreview({ name: file.name, unsupported: true });
     });
+  const download = async (file, version) => {
+    const url = await api.signedUrl(file, version, 'attachment');
+    if (url) {
+      const link = document.createElement('a');
+      link.href = url;
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } else saveBlob(await api.download(file, version), file.name);
+  };
   const metadataFields = [
     { key: 'name', label: editor?.isFolder ? 'Folder name' : 'File name', required: true },
     {
@@ -90,8 +119,9 @@ export function Files({ data, user, api, act, write, manage }) {
               Upload file
               <input
                 type="file"
+                multiple
                 onChange={(event) => {
-                  upload(event.target.files[0]);
+                  Array.from(event.target.files || []).forEach((file) => upload(file));
                   event.target.value = '';
                 }}
               />
@@ -105,6 +135,17 @@ export function Files({ data, user, api, act, write, manage }) {
             ? 'Supabase Storage needs configuration before uploads can be accepted.'
             : 'Development storage is active. Configure a private Supabase Storage bucket before deploying to production.'}{' '}
           Maximum file size: 20 MB.
+        </div>
+      )}
+      {!!uploads.length && (
+        <div className="ws-upload-progress" aria-live="polite">
+          {uploads.map((item) => (
+            <div className="ws-upload-progress-item" key={item.id}>
+              <span>{item.name}</span>
+              <progress max="100" value={item.progress} aria-label={`Uploading ${item.name}`} />
+              <small>{item.progress}%</small>
+            </div>
+          ))}
         </div>
       )}
       <div className="ws-filters">
@@ -197,7 +238,7 @@ export function Files({ data, user, api, act, write, manage }) {
                       defaultValue=""
                       onChange={(event) => {
                         const version = Number(event.target.value);
-                        act(async () => saveBlob(await api.download(file, version), file.name));
+                        act(() => download(file, version));
                         event.target.value = '';
                       }}
                     >
@@ -227,7 +268,7 @@ export function Files({ data, user, api, act, write, manage }) {
                           className="ws-icon"
                           aria-label={`Download ${file.name}`}
                           onClick={() =>
-                            act(async () => saveBlob(await api.download(file), file.name))
+                            act(() => download(file))
                           }
                         >
                           <Download size={16} />
@@ -249,7 +290,10 @@ export function Files({ data, user, api, act, write, manage }) {
                             <span className="ws-sr">New version of {file.name}</span>
                             <input
                               type="file"
-                              onChange={(event) => upload(event.target.files[0], file._id)}
+                              onChange={(event) => {
+                                upload(event.target.files[0], file._id);
+                                event.target.value = '';
+                              }}
                             />
                           </label>
                         )}

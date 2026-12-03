@@ -40,7 +40,7 @@ import {
   roleInput,
 } from './validation.js';
 import { record, notify, changed, onlineMembers } from './events.js';
-import { putFile, readFile, removeFile, storageStatus } from './storage.js';
+import { putFile, readFile, removeFile, signedFileUrl, storageStatus } from './storage.js';
 import { integrationRouter, aiHandler, githubStatus, OAuthState } from './services.js';
 
 export const workspaceRouter = express.Router({ mergeParams: true });
@@ -56,6 +56,58 @@ const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 20 * 1024 * 1024, files: 1, fields: 10 },
 });
+function folderSegments(value) {
+  const folder = z.string().max(1000).parse(value || '');
+  if (!folder) return [];
+  const segments = folder.split('/');
+  if (
+    segments.length > 20 ||
+    segments.some(
+      (segment) =>
+        !segment ||
+        segment.length > 100 ||
+        segment === '.' ||
+        segment === '..' ||
+        /[\\\\\x00-\x1f]/.test(segment),
+    )
+  )
+    throw fail(400, 'Use valid folder names separated by / characters.');
+  return segments;
+}
+async function ensureFolderPath(projectId, createdBy, value) {
+  const segments = folderSegments(value);
+  if (!segments.length) return null;
+  const all = await ProjectFile.find({ project: projectId });
+  const folders = all.filter((file) => file.isFolder);
+  let parentPath = '';
+  let parentId = null;
+  for (const segment of segments) {
+    const currentPath = `${parentPath ? parentPath + '/' : ''}${segment}`;
+    let folder = folders.find((file) => file.name === segment && file.folder === parentPath);
+    if (!folder) {
+      folder = await ProjectFile.create({
+        project: projectId,
+        createdBy,
+        name: segment,
+        folder: parentPath,
+        folderId: parentId,
+        isFolder: true,
+      });
+      folders.push(folder);
+    }
+    for (const child of all)
+      if (idOf(child) !== idOf(folder) && child.folder === currentPath && child.folderId == null)
+        await ProjectFile.findByIdAndUpdate(child._id, { folderId: folder._id });
+    parentId = folder._id;
+    parentPath = currentPath;
+  }
+  return parentId;
+}
+async function linkFolderChildren(projectId, folderPath, folderId) {
+  for (const child of await ProjectFile.find({ project: projectId }))
+    if (child.folder === folderPath && child.folderId == null)
+      await ProjectFile.findByIdAndUpdate(child._id, { folderId });
+}
 const serialized = new Map();
 // Serialize multi-record membership changes within a single Render instance.
 async function teamChange(projectId, fn) {
@@ -568,10 +620,7 @@ workspaceRouter.post(
       throw fail(404, 'File not found.');
     if (previous && !canManage(req.projectRole) && idOf(previous.createdBy) !== idOf(req.user))
       throw fail(403, 'Only the uploader or a leader can upload a new version.');
-    const folder = z
-      .string()
-      .max(1000)
-      .parse(req.body.folder || previous?.folder || '');
+    const folder = folderSegments(req.body.folder || previous?.folder || '').join('/');
     const version = {
       ...(await putFile(req.project._id, req.file)),
       uploadedBy: req.user._id,
@@ -579,15 +628,19 @@ workspaceRouter.post(
     };
     let file;
     try {
+      const folderId = await ensureFolderPath(req.project._id, req.user._id, folder);
       file = previous
         ? await ProjectFile.findByIdAndUpdate(previous._id, {
             versions: [...previous.versions, version],
+            folder,
+            folderId,
           })
         : await ProjectFile.create({
             project: req.project._id,
             createdBy: req.user._id,
             name: req.file.originalname.replace(/[\\/\x00-\x1f]/g, '_').slice(0, 250),
             folder,
+            folderId,
             versions: [version],
           });
     } catch (error) {
@@ -599,6 +652,27 @@ workspaceRouter.post(
     res.status(201).json({ success: true, item: redactFile(file) });
   }),
 );
+workspaceRouter.get(
+  '/files/:itemId/signed-url',
+  wrap(async (req, res) => {
+    const file = await findRecord(req, 'files');
+    if (file.isFolder) throw fail(400, 'Folders do not have a download URL.');
+    const index =
+      req.query.version === undefined
+        ? file.versions.length - 1
+        : z.coerce.number().int().min(0).parse(req.query.version);
+    const version = file.versions[index];
+    if (!version) throw fail(404, 'File version not found.');
+    const inline = req.query.disposition === 'inline';
+    const url = await signedFileUrl(version.key, {
+      mime: version.mime,
+      name: file.name,
+      inline,
+    });
+    res.json({ success: true, url, expiresIn: url ? 300 : null });
+  }),
+);
+
 workspaceRouter.get(
   '/files/:itemId/download',
   wrap(async (req, res) => {
@@ -632,6 +706,14 @@ workspaceRouter.post(
     const body = schemas[kind].parse(req.body);
     if (kind === 'files' && /[\\/]/.test(body.name))
       throw fail(400, 'Folder names cannot contain slashes.');
+    if (kind === 'files' && body.isFolder) {
+      body.folder = folderSegments(body.folder).join('/');
+      body.folderId = await ensureFolderPath(req.project._id, req.user._id, body.folder);
+      const alreadyExists = (await ProjectFile.find({ project: req.project._id, isFolder: true })).some(
+        (folder) => folder.name === body.name && folder.folder === body.folder,
+      );
+      if (alreadyExists) throw fail(409, 'A folder with this name already exists here.');
+    }
     await validateReferences(req, body);
     if (kind === 'tasks') {
       await dependenciesValid(req, body);
@@ -653,6 +735,12 @@ workspaceRouter.post(
       project: req.project._id,
       createdBy: req.user._id,
     });
+    if (kind === 'files' && item.isFolder)
+      await linkFolderChildren(
+        req.project._id,
+        `${item.folder ? item.folder + '/' : ''}${item.name}`,
+        item._id,
+      );
     await record(
       req,
       kind === 'chat' && body.recipient
@@ -716,6 +804,14 @@ workspaceRouter.patch(
           });
       }
     }
+    if (kind === 'files' && body.folder !== undefined)
+      body.folder = folderSegments(body.folder).join('/');
+    if (kind === 'files' && (body.folder !== undefined || item.isFolder && body.name))
+      body.folderId = await ensureFolderPath(
+        req.project._id,
+        req.user._id,
+        body.folder ?? item.folder ?? '',
+      );
     await validateReferences(req, { ...item, ...body });
     if (kind === 'tasks') {
       await dependenciesValid(req, body, item._id);

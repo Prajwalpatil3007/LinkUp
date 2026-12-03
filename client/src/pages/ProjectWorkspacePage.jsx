@@ -20,6 +20,7 @@ import {
   FolderKanban,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { firebaseAuth } from '../services/firebase';
 import { useToast } from '../context/ToastContext';
 import { useNotifications } from '../context/NotificationContext';
 import apiClient from '../services/api';
@@ -83,35 +84,28 @@ export default function ProjectWorkspacePage() {
     if (!data) return;
     const apiUrl = new URL(apiClient.defaults.baseURL, window.location.origin);
     const origin = import.meta.env.VITE_REALTIME_URL || apiUrl.origin;
-    const socket = io(origin, {
-      path: '/api/workspace-socket',
-      auth: { token: localStorage.getItem('linkup_token') },
-      transports: ['polling'],
-      autoConnect: true,
-    });
     let timer;
-    socket.on('connect', () =>
-      socket.emit('workspace:join', id, (result) => {
+    let socket;
+    let cancelled = false;
+    firebaseAuth?.currentUser?.getIdToken().then((token) => {
+      if (cancelled || !token) return;
+      socket = io(origin, { path: '/api/workspace-socket', auth: { token }, transports: ['polling'], autoConnect: true });
+      socket.on('connect', () => socket.emit('workspace:join', id, (result) => {
         setLive(!!result?.success);
         refresh();
-      }),
-    );
-    socket.on('workspace:changed', () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        refresh();
-        notification.fetchNotifications();
-      }, 150);
-    });
-    socket.on('workspace:presence', () => {
-      clearTimeout(timer);
-      timer = setTimeout(refresh, 150);
-    });
-    socket.on('disconnect', () => setLive(false));
-    socket.on('connect_error', () => setLive(false));
+      }));
+      socket.on('workspace:changed', () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => { refresh(); notification.fetchNotifications(); }, 150);
+      });
+      socket.on('workspace:presence', () => { clearTimeout(timer); timer = setTimeout(refresh, 150); });
+      socket.on('disconnect', () => setLive(false));
+      socket.on('connect_error', () => setLive(false));
+    }).catch(() => setLive(false));
     return () => {
+      cancelled = true;
       clearTimeout(timer);
-      socket.disconnect();
+      socket?.disconnect();
       setLive(false);
     };
   }, [id, !!data, refresh]);

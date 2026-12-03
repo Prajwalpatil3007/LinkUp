@@ -96,10 +96,11 @@ Copy `server/.env.example` to `server/.env` and set:
 PORT=5000
 MONGODB_URI=mongodb://127.0.0.1:27017/linkup
 JWT_SECRET=replace_with_a_random_secret_at_least_32_characters_long
-JWT_EXPIRE=7d
 FRONTEND_URL=http://localhost:5173
 NODE_ENV=development
 SEED_DEMO_DATA=false
+FIREBASE_PROJECT_ID=your-firebase-project-id
+FIREBASE_SERVICE_ACCOUNT_JSON={...server-only service account JSON...}
 SUPABASE_URL=https://your-project.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=your-server-only-service-role-key
 # Optional; defaults to projects
@@ -109,6 +110,8 @@ SUPABASE_PROJECTS_TABLE=projects
 Project records use Supabase when `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are set; otherwise they use the configured MongoDB/local development store. Create the Supabase table by running [`server/supabase/projects.sql`](server/supabase/projects.sql) in the Supabase SQL Editor. Keep the service role key only in the server environment.
 
 The local demo seed data is created only when the database is empty. Never use its published demo passwords in a production deployment.
+
+Firebase Authentication is required for registration and login. In Firebase Console, enable the Email/Password provider, set the custom verification and password-reset email action handler to `https://<your-app-domain>/verify-email`, and add the client origin to authorized domains. Copy the Firebase web app API key, auth domain, project ID, and app ID into `client/.env.local` as `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, and `VITE_FIREBASE_APP_ID`. On the server, set `FIREBASE_PROJECT_ID` and `FIREBASE_SERVICE_ACCOUNT_JSON` (or configure Google Application Default Credentials). Keep the service-account credentials on the server and out of source control. The email action handler supports verification and password-reset links.
 
 ### 4. Build and Run
 ```bash
@@ -130,34 +133,22 @@ Or run in development mode with hot reloading:
 
 ---
 
-## ðŸ”‘ Pre-Seeded Instant Demo Accounts
+## Existing Account Migration
 
-Default password for all demo accounts: **`Password123!`**
-
-| Name | Role | Email |
-|---|---|---|
-| **LinkUp Administrator** | Administrator | `admin@linkup.org` |
-| **Sarah Chen** | Student | `sarah.chen@university.edu` |
-| **Robert Martinez** | Individual Resident | `robert.martinez@gmail.com` |
-| **Dr. Priya Sharma** | Professional / Mentor | `priya.sharma@techlead.io` |
-| **David Kim** | NGO Representative | `david.kim@civicreach.org` |
-| **Prof. Elena Rostova** | Institution Representative | `elena.rostova@metro-edu.ac` |
-| **Marcus Vance** | Startup Founder | `marcus@greenwaveinnovations.io` |
-| **Maya Patel** | Opportunity Organiser | `maya.patel@communityroots.org` |
-
-*(Fast 1-click demo login buttons are provided on the Login page).*
+Legacy demo seed records are not Firebase users and cannot bypass verification. Gmail users can migrate an existing account by signing in with its existing password once; LinkUp sends a Firebase verification email before granting access. Non-Gmail accounts are not eligible for the new registration and login flow.
 
 ---
 
 ## ðŸ“¡ REST API Reference
 
 ### Authentication
-- `POST /api/auth/register` - Create new user account with skills, interests & roles
-- `POST /api/auth/login` - Authenticate with email/password and receive JWT
-- `GET /api/auth/me` - Get current authenticated user & profile
-- `POST /api/auth/logout` - Invalidate session
-- `POST /api/auth/forgot-password` - Request password reset code
-- `POST /api/auth/reset-password` - Reset password with code
+- `POST /api/auth/activate` - Create or migrate a LinkUp profile from a verified Firebase ID token
+- `POST /api/auth/login` - Resolve the current verified Firebase identity to a LinkUp account
+- `POST /api/auth/migrate-login` - Validate legacy credentials and migrate an existing Gmail account to Firebase verification
+- `GET /api/auth/me` - Get the current verified user and profile
+- `POST /api/auth/logout` - Revoke Firebase refresh tokens for the current account
+
+The browser sends Firebase ID tokens as Bearer tokens. Protected APIs verify each token with Firebase Admin and reject users whose Firebase `email_verified` claim is false.
 
 ### Opportunities & Assistance Requests (Unified)
 - `GET /api/opportunities` - Query opportunities (keyword, 8 categories, mode, type, location, sort)
@@ -236,7 +227,7 @@ See [WORKSPACE_SETUP.md](WORKSPACE_SETUP.md#community-management-workspace) for 
 ## ðŸ”’ Security & Standards
 
 1. **Password Hashing**: Strong salting and hashing via `bcryptjs`.
-2. **JWT Authentication**: Secure Bearer tokens with 7-day expiration and protected route guards.
+2. **Firebase Authentication**: Verified Gmail accounts use Firebase ID tokens, backend verification, and protected route guards.
 3. **Backend Authorization**: Role checks (`Administrator`, `Opportunity Organiser`, etc.) enforced on the backend.
 4. **Duplicate Application Prevention**: Indexed uniqueness check prevents duplicate applications to the same opportunity.
 5. **Content Sanitization**: Automatic middleware blocks prohibited keywords (ticket booking, concerts, nightlife parties, tournaments).
@@ -247,11 +238,11 @@ See [WORKSPACE_SETUP.md](WORKSPACE_SETUP.md#community-management-workspace) for 
 The repository is configured for a Vercel frontend and a Render API. MongoDB Atlas is the persistent database. Deploy from the repository root:
 
 1. Create a MongoDB Atlas database and database user. Add the Render service's outbound network access as allowed by your Atlas network policy. Copy the Atlas application connection string.
-2. Create the Render service from `render.yaml`. Set `MONGODB_URI` to that connection string and `FRONTEND_URL` to the Vercel production domain (include scheme, such as `https://linkup.example.com`). Render generates `JWT_SECRET`. The backend listens on Render's assigned `PORT`.
-3. Import the repository into Vercel. The checked-in `vercel.json` builds the Vite client and routes nested URLs to the SPA. Set `VITE_API_URL` to the Render service origin, without a trailing slash or `/api` (for example, `https://linkup-api.onrender.com`).
+2. Create the Render service from `render.yaml`. Set `MONGODB_URI`, `FRONTEND_URL`, `FIREBASE_PROJECT_ID`, and `FIREBASE_SERVICE_ACCOUNT_JSON`; Render generates `JWT_SECRET` for GitHub OAuth state. The backend listens on Render's assigned `PORT`.
+3. Import the repository into Vercel. The checked-in `vercel.json` builds the Vite client and routes nested URLs to the SPA. Set `VITE_API_URL` to the Render service origin, without a trailing slash or `/api` (for example, `https://linkup-api.onrender.com`), and set the four `VITE_FIREBASE_*` web app settings.
 4. After both deploy, verify `https://<render-service>.onrender.com/api/health` and open the Vercel site. Set the exact Vercel custom domain in Render's `FRONTEND_URL` if you use one.
 
-For local development, copy `server/.env.example` to `server/.env`; never commit either local environment file or real credentials. MongoDB and a JWT secret are required in production. The local JSON datastore is development-only. Production seeding is disabled by default: the included demo accounts use a public default password and must not be seeded into a public deployment. Create the first administrator through a controlled provisioning process before enabling admin-only operations.
+For local development, copy `server/.env.example` to `server/.env` and `client/.env.example` to `client/.env.local`; never commit local environment files or real credentials. MongoDB, Firebase Admin credentials, and the Firebase web app settings are required for production authentication. The local JSON datastore is development-only. Production seeding is disabled by default. Create the first administrator through a controlled provisioning process before enabling admin-only operations.
 
 Future updates: push changes to the connected GitHub repository; Render and Vercel can build and deploy them automatically after their projects are connected. The repository is available at https://github.com/Prajwalpatil3007/LinkUp.
 

@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { apiBaseUrl } from './apiBaseUrl';
+import { firebaseAuth } from './firebase';
 
 const api = axios.create({
   baseURL: apiBaseUrl(import.meta.env.VITE_API_URL),
@@ -8,12 +9,15 @@ const api = axios.create({
   }
 });
 
-// Intercept requests and attach JWT token
+// Firebase ID tokens are refreshed before every API request.
 api.interceptors.request.use(
-  (config) => {
-    const token = localStorage.getItem('linkup_token');
-    if (token) {
+  async (config) => {
+    const authUser = firebaseAuth?.currentUser;
+    if (authUser) {
+      const token = await authUser.getIdToken();
       config.headers.Authorization = `Bearer ${token}`;
+    } else {
+      delete config.headers.Authorization;
     }
     return config;
   },
@@ -24,18 +28,19 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    const message = error.response?.data?.message || error.message || 'Something went wrong';
-    return Promise.reject(new Error(message));
+    const responseError = new Error(error.response?.data?.message || error.message || 'Something went wrong');
+    responseError.status = error.response?.status;
+    responseError.code = error.response?.data?.code || error.code;
+    return Promise.reject(responseError);
   }
 );
 
 export const authAPI = {
-  register: (data) => api.post('/auth/register', data),
-  login: (data) => api.post('/auth/login', data),
+  activate: (data) => api.post('/auth/activate', data),
+  migrateLegacyLogin: (data) => api.post('/auth/migrate-login', data),
+  login: () => api.post('/auth/login'),
   logout: () => api.post('/auth/logout'),
-  getMe: () => api.get('/auth/me'),
-  forgotPassword: (email) => api.post('/auth/forgot-password', { email }),
-  resetPassword: (data) => api.post('/auth/reset-password', data)
+  getMe: () => api.get('/auth/me')
 };
 
 export const userAPI = {

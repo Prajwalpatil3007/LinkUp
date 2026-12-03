@@ -11,6 +11,7 @@ import {
 import { communityAPI } from '../services/api';
 import apiClient from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { firebaseAuth } from '../services/firebase';
 import { useToast } from '../context/ToastContext';
 import CategoryBadge from '../components/CategoryBadge';
 import '../workspace/workspace.css';
@@ -123,9 +124,13 @@ export default function CommunityWorkspacePage() {
   useEffect(() => {
     if (!isMember || module !== 'chat') return undefined;
     let socket;
-    try {
+    let cancelled = false;
+    const connect = async () => {
+      try {
       const apiUrl = new URL(apiClient.defaults.baseURL, window.location.origin);
-      socket = io(import.meta.env.VITE_REALTIME_URL || apiUrl.origin, { path: '/api/workspace-socket', auth: { token: localStorage.getItem('linkup_token') }, transports: ['polling'] });
+      const token = await firebaseAuth?.currentUser?.getIdToken();
+      if (cancelled || !token) return;
+      socket = io(import.meta.env.VITE_REALTIME_URL || apiUrl.origin, { path: '/api/workspace-socket', auth: { token }, transports: ['polling'] });
       if (!socket || typeof socket.on !== 'function') throw new Error('Realtime chat is unavailable.');
       socket.on('connect', () => socket.emit('community:join', id, result => setChatLive(!!result?.success)));
       socket.on('community:message', message => {
@@ -139,12 +144,13 @@ export default function CommunityWorkspacePage() {
       socket.on('disconnect', () => setChatLive(false));
       socket.on('connect_error', () => setChatLive(false));
       setChatSocket(socket);
-    } catch (error) {
-      setChatLive(false);
-      addToast(error.message || 'Community chat is temporarily unavailable.', 'error');
-      return undefined;
-    }
-    return () => { socket.disconnect(); setChatSocket(null); setChatLive(false); };
+      } catch (error) {
+        setChatLive(false);
+        addToast(error.message || 'Community chat is temporarily unavailable.', 'error');
+      }
+    };
+    connect();
+    return () => { cancelled = true; socket?.disconnect(); setChatSocket(null); setChatLive(false); };
   }, [id, isMember, module, chatChannel, addToast]);
 
   const postComposer = async event => {

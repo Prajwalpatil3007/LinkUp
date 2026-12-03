@@ -8,9 +8,10 @@ import { protect } from '../middleware/auth.js';
 import { validateCategory, sanitizeContent } from '../middleware/validate.js';
 
 const router = express.Router();
+router.use(protect);
 
 router.get('/', getResources);
-router.post('/', protect, sanitizeContent, validateCategory, createResource);
-router.post('/:id/upvote', protect, upvoteResource);
+router.post('/', sanitizeContent, validateCategory, createResource);
+router.post('/:id/upvote', upvoteResource);
 
 export default router;

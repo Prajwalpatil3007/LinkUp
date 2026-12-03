@@ -84,7 +84,9 @@ async function storageRequest(pathname, options = {}) {
       ...options,
       headers: {
         apikey: key,
-        Authorization: `Bearer ${key}`,
+        // New sb_secret_* API keys are not JWTs; sending them as Bearer tokens
+        // makes Storage reject the request. Legacy service_role keys are JWTs.
+        ...(!key.startsWith('sb_') ? { Authorization: `Bearer ${key}` } : {}),
         ...(options.body && !Buffer.isBuffer(options.body)
           ? { 'Content-Type': 'application/json' }
           : {}),
@@ -213,4 +215,3 @@ export async function removeFile(key) {
     await fs.rm(path.join(root, key), { force: true });
   }
 }
-

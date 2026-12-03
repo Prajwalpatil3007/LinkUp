@@ -1,357 +1,102 @@
 import React, { useState } from 'react';
-import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Lock, Mail, RefreshCw, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { authAPI } from '../services/api';
-import Modal from '../components/Modal';
-import { Lock, Mail, ArrowRight, ShieldCheck, UserCheck, KeyRound } from 'lucide-react';
+import { validateRegistrationEmail } from '../utils/emailValidation';
 
 export default function LoginPage() {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState('');
-
-  // Forgot password modal state
-  const [showForgotModal, setShowForgotModal] = useState(false);
-  const [forgotEmail, setForgotEmail] = useState('');
-  const [resetToken, setResetToken] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [resetStep, setResetStep] = useState(1); // 1: send token, 2: enter token & new password
-  const [forgotLoading, setForgotLoading] = useState(false);
-
-  const { login } = useAuth();
+  const { login, firebaseUser, resendVerification, resetPassword } = useAuth();
   const { addToast } = useToast();
   const navigate = useNavigate();
   const location = useLocation();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [pendingVerification, setPendingVerification] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const emailValidation = validateRegistrationEmail(email);
 
-  const from = location.state?.from?.pathname || '/dashboard';
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const handleSubmit = async (event) => {
+    event.preventDefault();
     setError('');
-    if (!email || !password) {
-      setError('Please provide both email and password.');
+    if (!emailValidation.valid) {
+      setError(emailValidation.message);
       return;
     }
-
     setSubmitting(true);
     try {
-      await login(email, password);
-      addToast('Welcome back to LinkUp!', 'success');
-      navigate(from, { replace: true });
-    } catch (err) {
-      setError(err.message || 'Login failed. Please check your credentials.');
+      const result = await login(emailValidation.normalized, password);
+      if (result.verificationRequired) {
+        setPendingVerification(true);
+        setError('Please verify your Gmail address before signing in.');
+      } else if (result.needsProfileCompletion) {
+        navigate('/register?complete=1', { replace: true });
+      } else {
+        addToast('Welcome back to LinkUp!', 'success');
+        navigate(location.state?.from?.pathname || '/dashboard', { replace: true });
+      }
+    } catch (loginError) {
+      setError(loginError.code === 'auth/invalid-credential' || loginError.code === 'auth/user-not-found' || loginError.code === 'auth/wrong-password'
+        ? 'No matching Gmail account and password were found.'
+        : loginError.message || 'Login failed. Check your credentials and try again.');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const fillDemoAccount = (demoEmail, demoPass = 'Password123!') => {
-    setEmail(demoEmail);
-    setPassword(demoPass);
+  const resend = async () => {
+    setResending(true);
     setError('');
-  };
-
-  const handleForgotPassword = async (e) => {
-    e.preventDefault();
-    if (!forgotEmail) return;
-    setForgotLoading(true);
     try {
-      const res = await authAPI.forgotPassword(forgotEmail);
-      if (res.data.success) {
-        setResetToken(res.data.resetToken || '');
-        setResetStep(2);
-        addToast(res.data.message, 'info');
-      }
-    } catch (err) {
-      addToast(err.message, 'error');
+      await resendVerification();
+      addToast('Verification email sent! Please check your Gmail inbox.', 'success');
+    } catch (sendError) {
+      setError(sendError.code === 'auth/too-many-requests' ? 'Too many verification requests. Please wait before trying again.' : sendError.message);
     } finally {
-      setForgotLoading(false);
+      setResending(false);
     }
   };
 
-  const handleResetPassword = async (e) => {
-    e.preventDefault();
-    if (!resetToken || !newPassword) return;
-    setForgotLoading(true);
+  const forgotPassword = async () => {
+    setError('');
+    if (!emailValidation.valid) {
+      setError(emailValidation.message || 'Enter your Gmail address first.');
+      return;
+    }
+    setResetting(true);
     try {
-      const res = await authAPI.resetPassword({
-        email: forgotEmail,
-        resetToken,
-        newPassword
-      });
-      if (res.data.success) {
-        addToast('Password reset successfully! Please log in.', 'success');
-        setShowForgotModal(false);
-        setResetStep(1);
-        setEmail(forgotEmail);
-        setPassword(newPassword);
-      }
-    } catch (err) {
-      addToast(err.message, 'error');
+      await resetPassword(emailValidation.normalized);
+      addToast('If an account exists for that address, a password reset email has been sent.', 'info');
+    } catch (resetError) {
+      setError(resetError.code === 'auth/too-many-requests' ? 'Too many password reset requests. Please wait before trying again.' : resetError.message);
     } finally {
-      setForgotLoading(false);
+      setResetting(false);
     }
   };
 
   return (
-    <div style={{
-      minHeight: '80vh',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      padding: '40px 20px',
-      backgroundColor: 'var(--color-bg)'
-    }}>
-      <div className="card" style={{ maxWidth: 460, width: '100%', padding: '36px 32px' }}>
-        
-        {/* Header */}
-        <div style={{ textAlign: 'center', marginBottom: 28 }}>
-          <div style={{
-            width: 48,
-            height: 48,
-            borderRadius: 'var(--radius-md)',
-            backgroundColor: 'var(--color-navy)',
-            color: '#FFFFFF',
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            marginBottom: 12
-          }}>
-            <Lock size={22} color="var(--color-teal)" />
-          </div>
+    <div style={{ minHeight: '80vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '40px 20px', backgroundColor: 'var(--color-bg)' }}>
+      <section className="card" style={{ maxWidth: 460, width: '100%', padding: '36px 32px' }}>
+        <header style={{ textAlign: 'center', marginBottom: 26 }}>
+          <div style={{ width: 48, height: 48, borderRadius: 'var(--radius-md)', backgroundColor: 'var(--color-navy)', color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginBottom: 12 }}><ShieldCheck size={22} color="var(--color-teal)" /></div>
           <h2 style={{ fontSize: '1.6rem', color: 'var(--color-navy)' }}>Log In to LinkUp</h2>
-          <p style={{ fontSize: '13.5px', color: 'var(--color-text-secondary)', marginTop: 4 }}>
-            Access your collaborative dashboard, opportunities, and messages.
-          </p>
-        </div>
+          <p style={{ fontSize: 13.5, color: 'var(--color-text-secondary)', marginTop: 4 }}>Sign in with your verified Gmail account.</p>
+        </header>
 
-        {error && (
-          <div style={{
-            padding: '10px 14px',
-            backgroundColor: 'var(--color-danger-bg)',
-            color: 'var(--color-danger)',
-            borderRadius: 'var(--radius-sm)',
-            fontSize: '13.5px',
-            marginBottom: 20,
-            border: '1px solid #FCA5A5'
-          }}>
-            {error}
-          </div>
-        )}
+        {error && <div role="alert" style={{ padding: '10px 14px', backgroundColor: 'var(--color-danger-bg)', color: 'var(--color-danger)', borderRadius: 'var(--radius-sm)', fontSize: 13.5, marginBottom: 18, border: '1px solid #FCA5A5' }}>{error}</div>}
+        {pendingVerification && <div style={{ marginBottom: 18 }}><button type="button" className="btn btn-outline" onClick={resend} disabled={resending} style={{ width: '100%' }}><RefreshCw size={15} />{resending ? 'Sending…' : 'Resend verification email'}</button><p className="form-hint" style={{ textAlign: 'center' }}>After clicking the link in Gmail, return here and sign in again.</p></div>}
 
         <form onSubmit={handleSubmit}>
-          <div className="form-group">
-            <label className="form-label">Email Address</label>
-            <div style={{ position: 'relative' }}>
-              <Mail size={17} color="var(--color-text-light)" style={{ position: 'absolute', left: 14, top: 13 }} />
-              <input
-                type="email"
-                className="form-input"
-                style={{ paddingLeft: 42 }}
-                placeholder="name@example.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-              />
-            </div>
-          </div>
-
-          <div className="form-group">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-              <label className="form-label" style={{ margin: 0 }}>Password</label>
-              <button
-                type="button"
-                onClick={() => {
-                  setForgotEmail(email);
-                  setShowForgotModal(true);
-                }}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: 'var(--color-teal)',
-                  fontSize: '12px',
-                  cursor: 'pointer',
-                  fontWeight: 500
-                }}
-              >
-                Forgot Password?
-              </button>
-            </div>
-            <div style={{ position: 'relative' }}>
-              <Lock size={17} color="var(--color-text-light)" style={{ position: 'absolute', left: 14, top: 13 }} />
-              <input
-                type="password"
-                className="form-input"
-                style={{ paddingLeft: 42 }}
-                placeholder="••••••••"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-              />
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            className="btn btn-primary"
-            disabled={submitting}
-            style={{ width: '100%', marginTop: 8, padding: '12px 0' }}
-          >
-            {submitting ? 'Authenticating...' : 'Sign In to LinkUp'}
-          </button>
+          <div className="form-group"><label className="form-label" htmlFor="login-email">Gmail address</label><div style={{ position: 'relative' }}><Mail size={17} color="var(--color-text-light)" style={{ position: 'absolute', left: 14, top: 13 }} /><input id="login-email" type="email" autoComplete="email" className="form-input" style={{ paddingLeft: 42 }} placeholder="name@gmail.com" value={email} onChange={(event) => setEmail(event.target.value)} required /></div></div>
+          <div className="form-group"><div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}><label className="form-label" htmlFor="login-password" style={{ margin: 0 }}>Password</label><button type="button" onClick={forgotPassword} disabled={resetting} style={{ background: 'none', border: 'none', color: 'var(--color-teal)', fontSize: 12, cursor: 'pointer', fontWeight: 500 }}>{resetting ? 'Sending…' : 'Forgot password?'}</button></div><div style={{ position: 'relative' }}><Lock size={17} color="var(--color-text-light)" style={{ position: 'absolute', left: 14, top: 13 }} /><input id="login-password" type="password" autoComplete="current-password" className="form-input" style={{ paddingLeft: 42 }} placeholder="Password" value={password} onChange={(event) => setPassword(event.target.value)} required /></div></div>
+          <button type="submit" className="btn btn-primary" disabled={submitting} style={{ width: '100%', marginTop: 8, padding: 12 }}>{submitting ? 'Authenticating…' : 'Sign In to LinkUp'}</button>
         </form>
 
-        {/* Demo Fast Login Buttons */}
-        <div style={{ marginTop: 28, paddingTop: 20, borderTop: '1px solid var(--color-border)' }}>
-          <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--color-text-muted)', marginBottom: 10, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-            Instant Demo Sign-In
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8 }}>
-            <button
-              type="button"
-              className="btn btn-outline btn-sm"
-              style={{ fontSize: '12px', justifyContent: 'flex-start' }}
-              onClick={() => fillDemoAccount('admin@linkup.org')}
-            >
-              <ShieldCheck size={14} color="#B45309" /> Admin
-            </button>
-            <button
-              type="button"
-              className="btn btn-outline btn-sm"
-              style={{ fontSize: '12px', justifyContent: 'flex-start' }}
-              onClick={() => fillDemoAccount('sarah.chen@university.edu')}
-            >
-              <UserCheck size={14} color="var(--color-teal)" /> Student
-            </button>
-            <button
-              type="button"
-              className="btn btn-outline btn-sm"
-              style={{ fontSize: '12px', justifyContent: 'flex-start' }}
-              onClick={() => fillDemoAccount('robert.martinez@gmail.com')}
-            >
-              <UserCheck size={14} color="#0284C7" /> Resident
-            </button>
-            <button
-              type="button"
-              className="btn btn-outline btn-sm"
-              style={{ fontSize: '12px', justifyContent: 'flex-start' }}
-              onClick={() => fillDemoAccount('priya.sharma@techlead.io')}
-            >
-              <UserCheck size={14} color="#4F46E5" /> Mentor
-            </button>
-          </div>
-        </div>
-
-        {/* Register link */}
-        <div style={{ textAlign: 'center', marginTop: 24, fontSize: '13.5px', color: 'var(--color-text-secondary)' }}>
-          Don't have an account yet?{' '}
-          <Link to="/register" style={{ fontWeight: 600, color: 'var(--color-teal)' }}>
-            Create an Account
-          </Link>
-        </div>
-
-      </div>
-
-      {/* Forgot / Reset Password Modal */}
-      <Modal
-        isOpen={showForgotModal}
-        onClose={() => {
-          setShowForgotModal(false);
-          setResetStep(1);
-        }}
-        title="Reset LinkUp Password"
-        maxWidth={460}
-      >
-        {resetStep === 1 ? (
-          <form onSubmit={handleForgotPassword}>
-            <p style={{ fontSize: '13.5px', color: 'var(--color-text-secondary)', marginBottom: 16 }}>
-              Enter your registered email address and we will generate a secure password reset token for you.
-            </p>
-            <div className="form-group">
-              <label className="form-label">Email Address</label>
-              <input
-                type="email"
-                className="form-input"
-                placeholder="name@example.com"
-                value={forgotEmail}
-                onChange={(e) => setForgotEmail(e.target.value)}
-                required
-              />
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 20 }}>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => setShowForgotModal(false)}
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={forgotLoading}
-              >
-                {forgotLoading ? 'Processing...' : 'Send Reset Code'}
-              </button>
-            </div>
-          </form>
-        ) : (
-          <form onSubmit={handleResetPassword}>
-            <div style={{
-              backgroundColor: 'var(--color-info-bg)',
-              color: '#1E40AF',
-              padding: '10px 14px',
-              borderRadius: 'var(--radius-sm)',
-              fontSize: '13px',
-              marginBottom: 16
-            }}>
-              One-time reset code: <strong>{resetToken}</strong>
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Reset Token / Code</label>
-              <input
-                type="text"
-                className="form-input"
-                value={resetToken}
-                onChange={(e) => setResetToken(e.target.value)}
-                required
-              />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">New Password</label>
-              <input
-                type="password"
-                className="form-input"
-                placeholder="At least 6 characters"
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                required
-              />
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 20 }}>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => setResetStep(1)}
-              >
-                Back
-              </button>
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={forgotLoading}
-              >
-                {forgotLoading ? 'Updating...' : 'Set New Password'}
-              </button>
-            </div>
-          </form>
-        )}
-      </Modal>
+        <div style={{ textAlign: 'center', marginTop: 24, fontSize: 13.5, color: 'var(--color-text-secondary)' }}>New to LinkUp? <Link to="/register" style={{ fontWeight: 600, color: 'var(--color-teal)' }}>Create a verified account</Link></div>
+      </section>
     </div>
   );
 }

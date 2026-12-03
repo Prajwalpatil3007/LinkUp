@@ -154,4 +154,3 @@ test('production refuses unconfigured storage and rejects oversized or mismatche
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
   }
 });
-

@@ -11,7 +11,10 @@ async function request(path = '', { method = 'GET', body } = {}) {
     method,
     headers: {
       apikey: process.env.SUPABASE_SERVICE_ROLE_KEY,
-      Authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`,
+      // New sb_secret_* API keys are not JWTs and must only be sent as apikey.
+      ...(!process.env.SUPABASE_SERVICE_ROLE_KEY.startsWith('sb_')
+        ? { Authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}` }
+        : {}),
       'Content-Type': 'application/json',
       Prefer: 'return=representation'
     },

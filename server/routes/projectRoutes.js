@@ -6,13 +6,14 @@ import {
   requestJoinProject, 
   handleJoinRequest 
 } from '../controllers/projectController.js';
-import { protect, optionalAuth } from '../middleware/auth.js';
+import { protect } from '../middleware/auth.js';
 import { validateCategory, sanitizeContent } from '../middleware/validate.js';
 import { Project } from '../models/Project.js';
 import { ProjectFile } from '../workspace/models.js';
 import { readFile } from '../workspace/storage.js';
 
 const router = express.Router();
+router.use(protect);
 
 router.get('/:id/showcase/:fileId', async (req,res,next) => {
   try {
@@ -30,10 +31,10 @@ router.get('/:id/showcase/:fileId', async (req,res,next) => {
   } catch (error) { next(error); }
 });
 
-router.get('/', optionalAuth, getProjects);
-router.get('/:id', optionalAuth, getProjectById);
-router.post('/', protect, sanitizeContent, validateCategory, createProject);
-router.post('/:id/join', protect, requestJoinProject);
-router.put('/:id/requests/:requestId', protect, handleJoinRequest);
+router.get('/', getProjects);
+router.get('/:id', getProjectById);
+router.post('/', sanitizeContent, validateCategory, createProject);
+router.post('/:id/join', requestJoinProject);
+router.put('/:id/requests/:requestId', handleJoinRequest);
 
 export default router;

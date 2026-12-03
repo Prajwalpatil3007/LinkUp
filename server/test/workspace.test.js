@@ -21,6 +21,25 @@ const { Task, Invitation } = await import('../workspace/models.js');
 const requireClient = createRequire(new URL('../../client/package.json', import.meta.url));
 const { io } = requireClient('socket.io-client');
 const category = 'Academics and Research';
+function minimalPdf(label) {
+  const objects = [
+    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] /Resources << >> /Contents 4 0 R >>\nendobj\n',
+    '4 0 obj\n<< /Length 0 >>\nstream\n\nendstream\nendobj\n',
+  ];
+  let pdf = `%PDF-1.4\n%${label}\n`;
+  const offsets = objects.map((object) => {
+    const offset = Buffer.byteLength(pdf);
+    pdf += object;
+    return offset;
+  });
+  const xref = Buffer.byteLength(pdf);
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) pdf += `${String(offset).padStart(10, '0')} 00000 n \n`;
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(pdf);
+}
 for (const storage of ['local', 'mongodb']) {
   await test(
     `${storage}: full project workspace and access boundaries`,
@@ -67,6 +86,7 @@ for (const storage of ['local', 'mongodb']) {
           project,
           other,
           task,
+          pdfV2,
           dependency,
           milestone,
           meeting,
@@ -83,7 +103,7 @@ for (const storage of ['local', 'mongodb']) {
               request(
                 'POST',
                 '/auth/register',
-                { name, email: `${name.toLowerCase()}@example.test`, password: 'Testing123!' },
+                { name, email: `${name.toLowerCase()}@gmail.com`, password: 'Testing123!' },
                 null,
                 201,
               );
@@ -91,8 +111,20 @@ for (const storage of ['local', 'mongodb']) {
             member = await register('Member');
             viewer = await register('Viewer');
             outsider = await register('Outsider');
+            await request('POST', '/auth/login', {
+              email: 'owner@gma.com',
+              password: 'Testing123!',
+            }, null, 400);
+            await request('POST', '/auth/login', {
+              email: 'unknown.user@gmail.com',
+              password: 'Testing123!',
+            }, null, 401);
+            await request('POST', '/auth/login', {
+              email: 'owner@gmail.com',
+              password: 'WrongPassword123!',
+            }, null, 401);
             const login = await request('POST', '/auth/login', {
-              email: 'owner@example.test',
+              email: 'owner@gmail.com',
               password: 'Testing123!',
             });
             assert.equal(login.user.name, 'Owner');
@@ -532,11 +564,28 @@ for (const storage of ['local', 'mongodb']) {
               assert.equal(response.status, status, JSON.stringify(result));
               return result;
             };
-            ({ item: file } = await upload('report.txt', 'Version one'));
+            const pdfV1 = minimalPdf('version one');
+            ({ item: file } = await upload('report.pdf', pdfV1));
             assert.ok(!JSON.stringify(file).includes('"key":'));
-            await upload('report.txt', 'Version two', file._id);
+            pdfV2 = minimalPdf('version two');
+            await upload('report.pdf', pdfV2, file._id);
+            const notes = await upload('notes.txt', 'A second project document');
             const data = await load(member.token);
-            assert.equal(data.files[0].versions.length, 2);
+            assert.equal(
+              data.files.filter((item) => !item.isFolder).length,
+              2,
+              'both uploaded documents persist in the project list',
+            );
+            assert.equal(data.files.find((item) => item._id === file._id).versions.length, 2);
+            assert.equal(data.files.find((item) => item._id === file._id).versions[0].mime, 'application/pdf');
+            assert.equal(data.files.find((item) => item._id === file._id).versions[0].size, Buffer.byteLength(pdfV1));
+            assert.equal(data.files.find((item) => item._id === file._id).folder, 'Documentation');
+            assert.ok(data.files.find((item) => item._id === file._id).folderId);
+            assert.equal(
+              (await request('GET', ws(`/files/${file._id}/signed-url`), undefined, member.token)).url,
+              null,
+              'local tests use the local development adapter instead of pretending to sign S3 URLs',
+            );
             await request(
               'PATCH',
               ws(`/files/${file._id}`),
@@ -548,7 +597,7 @@ for (const storage of ['local', 'mongodb']) {
               { headers: { Authorization: `Bearer ${viewer.token}` } },
             );
             assert.equal(download.status, 200);
-            assert.equal(await download.text(), 'Version one');
+            assert.equal(await download.text(), pdfV1.toString());
             const denied = await fetch(origin + '/api' + ws(`/files/${file._id}/download`), {
               headers: { Authorization: `Bearer ${outsider.token}` },
             });
@@ -569,6 +618,8 @@ for (const storage of ['local', 'mongodb']) {
               member.token,
             );
             await request('DELETE', ws(`/files/${folder.item._id}`), {}, member.token);
+            await request('DELETE', ws(`/files/${notes.item._id}`), {}, member.token);
+            assert.equal((await load(viewer.token)).files.some((item) => item._id === notes.item._id), false);
             await request(
               'PATCH',
               ws(`/tasks/${task._id}`),
@@ -732,7 +783,7 @@ for (const storage of ['local', 'mongodb']) {
               origin + `/api/projects/${project._id}/showcase/${file._id}`,
             );
             assert.equal(publicFile.status, 200);
-            assert.equal(await publicFile.text(), 'Version two');
+            assert.equal(await publicFile.text(), pdfV2.toString());
             await request('PATCH', ws('/settings'), { visibility: 'Private' }, lead.token);
             assert.equal((await load(lead.token)).project.publishedAt, null);
             assert.equal(

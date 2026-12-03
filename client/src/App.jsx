@@ -13,6 +13,7 @@ import ProtectedRoute from './components/ProtectedRoute';
 import LandingPage from './pages/LandingPage';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
+import VerifyEmailPage from './pages/VerifyEmailPage';
 import DashboardPage from './pages/DashboardPage';
 import ProfilePage from './pages/ProfilePage';
 import ExploreOpportunitiesPage from './pages/ExploreOpportunitiesPage';
@@ -47,19 +48,20 @@ export default function App() {
                   <Route path="/" element={<LandingPage />} />
                   <Route path="/login" element={<LoginPage />} />
                   <Route path="/register" element={<RegisterPage />} />
+                  <Route path="/verify-email" element={<VerifyEmailPage />} />
                   <Route path="/explore" element={<ExploreOpportunitiesPage />} />
                   <Route path="/opportunities/:id" element={<OpportunityDetailPage />} />
-                  <Route path="/projects" element={<ProjectsPage />} />
+                  <Route path="/projects" element={<ProtectedRoute><ProjectsPage /></ProtectedRoute>} />
                   <Route path="/projects/invitations/:token" element={<ProtectedRoute><ProjectInvitationPage /></ProtectedRoute>} />
                   <Route path="/projects/:id/workspace/:module?" element={<ProtectedRoute><ProjectWorkspacePage /></ProtectedRoute>} />
-                  <Route path="/projects/:id" element={<ProjectDetailPage />} />
-                  <Route path="/communities" element={<CommunitiesPage />} />
-                  <Route path="/communities/:id/:module?" element={<CommunityWorkspacePage />} />
+                  <Route path="/projects/:id" element={<ProtectedRoute><ProjectDetailPage /></ProtectedRoute>} />
+                  <Route path="/communities" element={<ProtectedRoute><CommunitiesPage /></ProtectedRoute>} />
+                  <Route path="/communities/:id/:module?" element={<ProtectedRoute><CommunityWorkspacePage /></ProtectedRoute>} />
                   <Route path="/people" element={<PeopleDiscoveryPage />} />
                   <Route path="/people/:id" element={<ProfilePage />} />
-                  <Route path="/organizations" element={<OrganizationsPage />} />
-                  <Route path="/organizations/:id" element={<OrganizationDetailPage />} />
-                  <Route path="/knowledge" element={<KnowledgeCentrePage />} />
+                  <Route path="/organizations" element={<ProtectedRoute><OrganizationsPage /></ProtectedRoute>} />
+                  <Route path="/organizations/:id" element={<ProtectedRoute><OrganizationDetailPage /></ProtectedRoute>} />
+                  <Route path="/knowledge" element={<ProtectedRoute><KnowledgeCentrePage /></ProtectedRoute>} />
 
                   {/* Protected Member Routes */}
                   <Route

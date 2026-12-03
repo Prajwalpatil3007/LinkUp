@@ -1,35 +1,29 @@
-import jwt from 'jsonwebtoken';
 import { User } from '../models/User.js';
+import { verifyFirebaseIdentity, requireVerifiedEmail } from './firebaseAuth.js';
+import { gmailIdentityKey } from '../utils/emailValidation.js';
 
 export const protect = async (req, res, next) => {
-  let token;
-  if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
-    token = req.headers.authorization.split(' ')[1];
-  }
-
-  if (!token) {
-    return res.status(401).json({ success: false, message: 'Access denied. No authentication token provided.' });
-  }
-
-  try {
-    const jwtSecret = process.env.JWT_SECRET;
-    if (!jwtSecret) throw new Error('JWT_SECRET is not configured');
-    const decoded = jwt.verify(token, jwtSecret);
-    const user = await User.findById(decoded.id);
-
-    if (!user) {
-      return res.status(401).json({ success: false, message: 'User belonging to this token no longer exists.' });
-    }
-
-    if (user.isSuspended) {
-      return res.status(403).json({ success: false, message: 'Your account has been suspended by an administrator. Please contact support.' });
-    }
-
-    req.user = user;
-    next();
-  } catch (err) {
-    return res.status(401).json({ success: false, message: 'Invalid or expired token.' });
-  }
+  verifyFirebaseIdentity(req, res, (identityError) => {
+    if (identityError) return next(identityError);
+    requireVerifiedEmail(req, res, async () => {
+      try {
+        const user = await User.findOne({ firebaseUid: req.firebaseUser.uid });
+        if (!user) {
+          return res.status(403).json({ success: false, message: 'Complete your LinkUp profile to activate your account.' });
+        }
+        if (user.emailVerified !== true || gmailIdentityKey(user.email) !== gmailIdentityKey(req.firebaseUser.email)) {
+          return res.status(403).json({ success: false, message: 'The verified email does not match this LinkUp account.' });
+        }
+        if (user.isSuspended) {
+          return res.status(403).json({ success: false, message: 'Your account has been suspended by an administrator. Please contact support.' });
+        }
+        req.user = user;
+        next();
+      } catch {
+        res.status(401).json({ success: false, message: 'Unable to verify your account. Please sign in again.' });
+      }
+    });
+  });
 };
 
-export const optionalAuth = (req,res,next) => req.headers.authorization ? protect(req,res,next) : next();
+export const optionalAuth = (req, res, next) => req.headers.authorization ? protect(req, res, next) : next();

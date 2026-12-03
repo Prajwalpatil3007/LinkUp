@@ -74,6 +74,7 @@ export const Chat = model('WorkspaceChat', {
 export const ProjectFile = model('WorkspaceFile', {
   name: { type: String, required: true },
   folder: { type: String, default: '' },
+  folderId: ref('WorkspaceFile'),
   isFolder: { type: Boolean, default: false },
   description: String,
   tags: [String],

@@ -1,124 +1,164 @@
 import { publicUser } from '../utils/publicUser.js';
-import { randomBytes, createHash } from 'node:crypto';
-import jwt from 'jsonwebtoken';
+import { randomBytes } from 'node:crypto';
 import mongoose from 'mongoose';
 import { User, hashPassword, matchPassword } from '../models/User.js';
 import { Profile } from '../models/Profile.js';
+import { getFirebaseAdminAuth } from '../config/firebaseAdmin.js';
+import { gmailIdentityKey } from '../utils/emailValidation.js';
 
-const signToken = (id) => {
-  if (!process.env.JWT_SECRET) throw new Error('JWT_SECRET is not configured');
-  return jwt.sign({ id }, process.env.JWT_SECRET, {
-    expiresIn: process.env.JWT_EXPIRE || '7d'
-  });
-};
+async function findGmailAccount(email) {
+  const key = gmailIdentityKey(email);
+  const indexed = await User.findOne({ emailCanonical: key });
+  if (indexed) return indexed;
+  const exact = await User.findOne({ email: email.toLowerCase() });
+  if (exact) return exact;
+  const legacyUsers = await User.find({ emailCanonical: { $exists: false } });
+  const legacy = legacyUsers.find((candidate) => gmailIdentityKey(candidate.email) === key);
+  if (!legacy) return null;
+  return User.findByIdAndUpdate(legacy._id, { emailCanonical: key });
+}
 
-export const register = async (req, res) => {
+export const activateAccount = async (req, res) => {
   try {
-    const { name, email, password, roles, location, bio, skills, interests } = req.body;
-
-    if (!name || !email || !password) {
-      return res.status(400).json({ success: false, message: 'Please provide name, email, and password.' });
+    const identity = req.firebaseUser;
+    if (!identity?.email_verified || !identity.email || !identity.uid) {
+      return res.status(403).json({ success: false, message: 'Verify your Gmail address before activating your account.' });
     }
-
-    const existingUser = await User.findOne({ email: email.toLowerCase() });
-    if (existingUser) {
-      return res.status(400).json({ success: false, message: 'An account with this email address already exists.' });
+    const email = identity.email.trim().toLowerCase();
+    if (!email.endsWith('@gmail.com')) {
+      return res.status(400).json({ success: false, message: 'Please use a verified Gmail address.' });
     }
-
-    const userId = new mongoose.Types.ObjectId().toString();
-    const token = signToken(userId);
-    const hashedPassword = await hashPassword(password);
+    const { name, roles, location, bio, skills, interests } = req.body;
+    const emailCanonical = gmailIdentityKey(email);
+    let user = await User.findOne({ firebaseUid: identity.uid });
+    if (user && gmailIdentityKey(user.email) !== emailCanonical) {
+      return res.status(403).json({ success: false, message: 'The verified Gmail does not match this LinkUp account.' });
+    }
+    if (!user) user = await findGmailAccount(email);
+    if (user?.firebaseUid && user.firebaseUid !== identity.uid) {
+      return res.status(409).json({ success: false, message: 'An account with this Gmail address is already linked to another authentication account. Please sign in or contact support.' });
+    }
     const assignedRoles = Array.isArray(roles)
       ? roles.filter((role) => role !== 'Administrator')
       : [];
     if (!assignedRoles.length) assignedRoles.push('Student');
+    const safeName = name.trim();
+    const userId = user?._id || new mongoose.Types.ObjectId().toString();
+    const userSkills = Array.isArray(skills) ? skills : [];
+    const userInterests = Array.isArray(interests) ? interests : [];
+    const avatar = `https://ui-avatars.com/api/?name=${encodeURIComponent(safeName)}&background=176B87&color=ffffff&bold=true`;
 
-    // Generate avatar url with initials
-    const avatar = `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=176B87&color=ffffff&bold=true`;
+    if (user) {
+      user = await User.findByIdAndUpdate(user._id, {
+        firebaseUid: identity.uid,
+        email: email,
+        emailCanonical,
+        emailVerified: true,
+        name: safeName,
+        roles: assignedRoles,
+        location: location || '',
+        bio: bio || '',
+        skills: userSkills,
+        interests: userInterests,
+        avatar,
+        password: await hashPassword(randomBytes(48).toString('hex')),
+      });
+    } else {
+      user = await User.create({
+        _id: userId,
+        name: safeName,
+        email,
+        emailCanonical,
+        firebaseUid: identity.uid,
+        emailVerified: true,
+        password: await hashPassword(randomBytes(48).toString('hex')),
+        roles: assignedRoles,
+        location: location || '',
+        bio: bio || '',
+        skills: userSkills,
+        interests: userInterests,
+        avatar,
+      });
+    }
 
-    const user = await User.create({
-      _id: userId,
-      name,
-      email: email.toLowerCase(),
-      password: hashedPassword,
-      roles: assignedRoles,
-      location: location || '',
-      bio: bio || '',
-      skills: Array.isArray(skills) ? skills : (skills ? skills.split(',').map(s => s.trim()) : []),
-      interests: Array.isArray(interests) ? interests : (interests ? interests.split(',').map(i => i.trim()) : []),
-      avatar
-    });
-
-    // Create user's profile
-    try {
+    const profile = await Profile.findOne({ user: user._id });
+    if (!profile) {
       await Profile.create({
         user: user._id,
         headline: `${assignedRoles[0]} enthusiastic about collaboration`,
-        education: [],
-        experience: [],
-        expertise: user.skills || [],
-        availability: 'Flexible',
-        projectExperience: '',
-        joinedCommunities: [],
-        participationHistory: [],
-        socialLinks: { github: '', linkedin: '', website: '' }
+        education: [], experience: [], expertise: userSkills, availability: 'Flexible',
+        projectExperience: '', joinedCommunities: [], participationHistory: [],
+        socialLinks: { github: '', linkedin: '', website: '' },
       });
-
-    } catch (error) {
-      await User.findByIdAndDelete(user._id);
-      throw error;
     }
-
     const userObj = publicUser(user);
-
-    res.status(201).json({
+    return res.status(200).json({
       success: true,
-      message: 'Registration successful! Welcome to LinkUp.',
-      token,
-      user: userObj
+      message: 'Email verified and LinkUp account activated.',
+      user: userObj,
     });
   } catch (err) {
-    console.error('Registration error:', err);
+    console.error('Account activation error:', err);
     const status = err.code === 11000 ? 409 : err.name === 'ValidationError' ? 400 : 500;
-    res.status(status).json({ success: false, message: status === 409 ? 'An account with this email address already exists.' : 'Registration failed. Please check your details or try again later.' });
+    return res.status(status).json({ success: false, message: status === 409 ? 'An account with this Gmail address already exists.' : 'Account activation failed. Please try again.' });
   }
 };
 
 export const login = async (req, res) => {
   try {
-    const { email, password } = req.body;
-
-    if (!email || !password) {
-      return res.status(400).json({ success: false, message: 'Please provide both email and password.' });
+    const identity = req.firebaseUser;
+    if (!identity?.email_verified) {
+      return res.status(403).json({ success: false, code: 'EMAIL_NOT_VERIFIED', message: 'Verify your Gmail address before signing in.' });
     }
-
-    const user = await User.findOne({ email: email.toLowerCase() });
+    const user = await User.findOne({ firebaseUid: identity.uid });
     if (!user) {
-      return res.status(401).json({ success: false, message: 'Invalid credentials. User does not exist.' });
+      return res.status(409).json({ success: false, code: 'PROFILE_INCOMPLETE', message: 'Your Gmail is verified. Complete your LinkUp profile to activate your account.' });
     }
-
+    if (user.emailVerified !== true || gmailIdentityKey(user.email) !== gmailIdentityKey(identity.email)) {
+      return res.status(403).json({ success: false, message: 'This verified Gmail is not linked to the active LinkUp account.' });
+    }
     if (user.isSuspended) {
       return res.status(403).json({ success: false, message: 'Your account has been suspended by an administrator.' });
     }
-
-    const isMatch = await matchPassword(password, user.password);
-    if (!isMatch) {
-      return res.status(401).json({ success: false, message: 'Invalid email or password.' });
-    }
-
-    const token = signToken(user._id);
-
-    const userObj = publicUser(user);
-
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       message: 'Logged in successfully.',
-      token,
-      user: userObj
+      user: publicUser(user),
     });
   } catch (err) {
     console.error('Login error:', err);
-    res.status(500).json({ success: false, message: 'Server error during login: ' + err.message });
+    return res.status(500).json({ success: false, message: 'Server error during login.' });
+  }
+};
+
+export const migrateLegacyLogin = async (req, res) => {
+  try {
+    const email = req.body.email.trim().toLowerCase();
+    const user = await findGmailAccount(email);
+    if (!user || !await matchPassword(req.body.password, user.password)) {
+      return res.status(401).json({ success: false, message: 'No matching Gmail account and password were found.' });
+    }
+    if (user.firebaseUid) {
+      return res.status(409).json({ success: false, message: 'This account is already linked to Firebase. Sign in or reset its password.' });
+    }
+    const auth = getFirebaseAdminAuth();
+    try {
+      await auth.getUserByEmail(email);
+      return res.status(409).json({ success: false, message: 'A Firebase account already uses this Gmail. Sign in or reset its password.' });
+    } catch (error) {
+      if (error.code !== 'auth/user-not-found') throw error;
+    }
+    await auth.createUser({ email, password: req.body.password, displayName: user.name, emailVerified: false, disabled: Boolean(user.isSuspended) });
+    return res.status(200).json({ success: true, message: 'Legacy account confirmed. Verify your Gmail to continue.' });
+  } catch (error) {
+    if (error.code === 'auth/email-already-exists') {
+      return res.status(409).json({ success: false, message: 'A Firebase account already uses this Gmail. Sign in or reset its password.' });
+    }
+    if (error.message?.includes('credentials are not configured')) {
+      return res.status(503).json({ success: false, message: 'Firebase Authentication is not configured on the server.' });
+    }
+    console.error('Legacy account migration failed:', error);
+    return res.status(503).json({ success: false, message: 'Could not migrate this account to verified Gmail sign-in. Please try later.' });
   }
 };
 
@@ -142,68 +182,12 @@ export const getMe = async (req, res) => {
   }
 };
 
-export const logout = (req, res) => {
-  res.status(200).json({
-    success: true,
-    message: 'User logged out successfully.'
-  });
-};
-
-export const forgotPassword = async (req, res) => {
+export const logout = async (req, res) => {
   try {
-    if (process.env.NODE_ENV === 'production') {
-      return res.status(503).json({ success: false, message: 'Password recovery is unavailable until an email delivery service is configured. Contact support.' });
-    }
-    const { email } = req.body;
-    const user = await User.findOne({ email: email?.toLowerCase() });
-    if (!user) {
-      return res.status(404).json({ success: false, message: 'No account found with this email address.' });
-    }
-
-    // Development-only reset code. Production requires a private email delivery flow.
-    const resetToken = randomBytes(32).toString('hex');
-    await User.findByIdAndUpdate(user._id, {
-      resetPasswordToken: createHash('sha256').update(resetToken).digest('hex'),
-      resetPasswordExpires: new Date(Date.now() + 3600000)
-    });
-
-    res.status(200).json({
-      success: true,
-      message: `Password reset instructions sent. For demonstration, your one-time reset code is: ${resetToken}`,
-      resetToken
-    });
-  } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    await getFirebaseAdminAuth().revokeRefreshTokens(req.firebaseUser.uid);
+    return res.status(200).json({ success: true, message: 'User logged out successfully.' });
+  } catch {
+    return res.status(503).json({ success: false, message: 'The session could not be revoked on the server.' });
   }
 };
 
-export const resetPassword = async (req, res) => {
-  try {
-    const { email, resetToken, newPassword } = req.body;
-    const user = await User.findOne({ email: email?.toLowerCase() });
-
-    if (!user) {
-      return res.status(400).json({ success: false, message: 'Invalid email address.' });
-    }
-
-    if (typeof resetToken !== 'string' || !resetToken || !user.resetPasswordToken ||
-        !user.resetPasswordExpires || new Date(user.resetPasswordExpires).getTime() <= Date.now() ||
-        user.resetPasswordToken !== createHash('sha256').update(resetToken).digest('hex')) {
-      return res.status(400).json({ success: false, message: 'Invalid or expired reset token.' });
-    }
-
-    const hashedPassword = await hashPassword(newPassword);
-    await User.findByIdAndUpdate(user._id, {
-      password: hashedPassword,
-      resetPasswordToken: null,
-      resetPasswordExpires: null
-    });
-
-    res.status(200).json({
-      success: true,
-      message: 'Password reset successfully! You can now log in with your new password.'
-    });
-  } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
-  }
-};
