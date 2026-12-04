@@ -20,8 +20,30 @@ export default function VerifyEmailPage() {
       const mode = searchParams.get('mode');
       const code = searchParams.get('oobCode');
       if (!code || !['verifyEmail', 'resetPassword'].includes(mode)) {
-        setStatus('invalid');
-        setMessage('This email action link is incomplete or was not issued by Firebase. Request a new email.');
+        // With handleCodeInApp:false Firebase completes the action on its hosted
+        // handler, then redirects to the continue URL without the one-time code.
+        // Refresh any signed-in user before deciding whether this is actually
+        // an invalid link. This UI never grants access; the backend still checks
+        // the Firebase ID token's email_verified claim.
+        try {
+          const authUser = firebaseAuth?.currentUser;
+          if (authUser) {
+            await reload(authUser);
+            if (authUser.emailVerified) {
+              if (active) {
+                setStatus('success');
+                setMessage('Your Gmail address is verified. Sign in or continue to complete your LinkUp profile.');
+              }
+              return;
+            }
+          }
+        } catch {
+          // Fall through to the actionable invalid-link state.
+        }
+        if (active) {
+          setStatus('invalid');
+          setMessage('Firebase returned without a verification code. Sign in to refresh your verification status, or request a new verification email.');
+        }
         return;
       }
       try {
@@ -96,7 +118,10 @@ export default function VerifyEmailPage() {
         </form>}
         {status === 'success' && <Link className="btn btn-primary" to="/register?complete=1">Continue to profile</Link>}
         {status === 'resetSuccess' && <Link className="btn btn-primary" to="/login">Sign in to LinkUp</Link>}
-        {status === 'invalid' && <Link className="btn btn-outline" to="/register?pending=1">Request a new verification email</Link>}
+        {status === 'invalid' && <div style={{ display: 'grid', gap: 10 }}>
+          <Link className="btn btn-primary" to="/login">Sign in to refresh verification</Link>
+          <Link className="btn btn-outline" to="/register?pending=1">Request a new verification email</Link>
+        </div>}
       </section>
     </div>
   );
