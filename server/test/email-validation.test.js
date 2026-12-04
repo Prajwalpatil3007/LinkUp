@@ -74,19 +74,25 @@ test('registered verified Gmail identities are accepted by the login controller'
   const { User } = await import('../models/User.js');
   const { login } = await import('../controllers/authController.js');
   localStore.data.users = [];
+  const adminEmail = 'prajwalpatil3007@gmail.com';
   const stored = await User.create({
-    _id: '000000000000000000000001', name: 'Verified User', email: 'existing@gmail.com',
+    _id: '000000000000000000000001', name: 'Verified User', email: adminEmail,
     firebaseUid: 'firebase-existing-user', emailVerified: true, password: 'firebase-managed', roles: ['Student'],
   });
+  const previousAdminEmail = process.env.LINKUP_ADMIN_EMAIL;
+  process.env.LINKUP_ADMIN_EMAIL = adminEmail;
   const res = {
     statusCode: 200,
     status(code) { this.statusCode = code; return this; },
     json(body) { this.body = body; return this; },
   };
-  await login({ firebaseUser: { uid: 'firebase-existing-user', email: 'existing@gmail.com', email_verified: true } }, res);
+  await login({ firebaseUser: { uid: 'firebase-existing-user', email: adminEmail, email_verified: true } }, res);
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.user.email, stored.email);
+  assert.ok(res.body.user.roles.includes('Administrator'));
   assert.equal(res.body.token, undefined);
   assert.equal(res.body.user.firebaseUid, undefined);
   assert.equal(res.body.user.emailCanonical, undefined);
+  if (previousAdminEmail === undefined) delete process.env.LINKUP_ADMIN_EMAIL;
+  else process.env.LINKUP_ADMIN_EMAIL = previousAdminEmail;
 });

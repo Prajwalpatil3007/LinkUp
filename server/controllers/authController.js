@@ -18,6 +18,11 @@ async function findGmailAccount(email) {
   return User.findByIdAndUpdate(legacy._id, { emailCanonical: key });
 }
 
+function isConfiguredAdministrator(email) {
+  const configuredEmail = process.env.LINKUP_ADMIN_EMAIL?.trim().toLowerCase();
+  return Boolean(configuredEmail && email && gmailIdentityKey(configuredEmail) === gmailIdentityKey(email));
+}
+
 export const activateAccount = async (req, res) => {
   try {
     const identity = req.firebaseUser;
@@ -42,6 +47,7 @@ export const activateAccount = async (req, res) => {
       ? roles.filter((role) => role !== 'Administrator')
       : [];
     if (!assignedRoles.length) assignedRoles.push('Student');
+    if (isConfiguredAdministrator(email)) assignedRoles.push('Administrator');
     const safeName = name.trim();
     const userId = user?._id || new mongoose.Types.ObjectId().toString();
     const userSkills = Array.isArray(skills) ? skills : [];
@@ -110,7 +116,7 @@ export const login = async (req, res) => {
     if (!identity?.email_verified) {
       return res.status(403).json({ success: false, code: 'EMAIL_NOT_VERIFIED', message: 'Verify your Gmail address before signing in.' });
     }
-    const user = await User.findOne({ firebaseUid: identity.uid });
+    let user = await User.findOne({ firebaseUid: identity.uid });
     if (!user) {
       return res.status(409).json({ success: false, code: 'PROFILE_INCOMPLETE', message: 'Your Gmail is verified. Complete your LinkUp profile to activate your account.' });
     }
@@ -119,6 +125,11 @@ export const login = async (req, res) => {
     }
     if (user.isSuspended) {
       return res.status(403).json({ success: false, message: 'Your account has been suspended by an administrator.' });
+    }
+    if (isConfiguredAdministrator(identity.email) && !user.roles?.includes('Administrator')) {
+      user = await User.findByIdAndUpdate(user._id, {
+        $addToSet: { roles: 'Administrator' },
+      }, { new: true });
     }
     return res.status(200).json({
       success: true,

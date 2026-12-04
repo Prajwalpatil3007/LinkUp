@@ -17,4 +17,6 @@ services:
         sync: false
       - key: FRONTEND_URL
         sync: false
+      - key: LINKUP_ADMIN_EMAIL
+        sync: false
 
